@@ -1,16 +1,14 @@
 plugins {
     id("com.android.application")
-    // START: FlutterFire Configuration
     id("com.google.gms.google-services")
-    // END: FlutterFire Configuration
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
 android {
-    namespace = "com.imap.seattap"
+    namespace = "com.utm.seattap"
     compileSdk = flutter.compileSdkVersion
-    // Use the NDK installed by Android Studio (flutter.ndkVersion asks for 28.2, which isn't installed).
+    // Use the installed NDK (flutter.ndkVersion asks for 28.2, which isn't fully installed here).
     ndkVersion = "30.0.16248370"
 
     compileOptions {
@@ -20,7 +18,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.imap.seattap"
+        applicationId = "com.utm.seattap"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -38,6 +36,9 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // R8 shrinking needs more temp disk than this machine has free.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

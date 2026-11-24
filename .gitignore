@@ -47,16 +47,5 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Firebase
-.firebase/
-firebase-debug.log
-firestore-debug.log
-ui-debug.log
-backend/node_modules/
-backend/seed/directory.json
-backend/seed/test-accounts.local.json
-backend/emulator-data/
-*service-account*.json
-
-# Gradle output inside the android folder
-android/build/
+# Old pre-fix copy of the app kept locally; not part of the project
+/icon/
