@@ -7,7 +7,7 @@ import '../../../core/widgets/common_widgets.dart';
 import '../viewmodel/exams_list_viewmodel.dart';
 import 'widgets/exam_widgets.dart';
 
-/// Sprint 1 placeholder: a plain chronological list, grouped by day.
+/// Chronological exam schedule grouped by relative day.
 /// Shared by "Invigilator: Exams" (assigned only) and "Exam Officer: Exams" (all).
 class ExamsListPage extends ConsumerWidget {
   const ExamsListPage({super.key});

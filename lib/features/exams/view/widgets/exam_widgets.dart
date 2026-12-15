@@ -127,7 +127,7 @@ class OngoingExamCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const StatusBadge(label: 'Ongoing', tone: BadgeTone.success),
+              const StatusBadge(label: 'Current', tone: BadgeTone.success),
               const Spacer(),
               Text(Fmt.timeRange(exam.startAt, exam.endAt), style: t.bodySmall),
             ],
@@ -226,8 +226,8 @@ class ExamTile extends StatelessWidget {
             if (status != ExamStatus.upcoming) ...[
               const SizedBox(width: Gap.sm),
               status == ExamStatus.ongoing
-                  ? const StatusBadge(label: 'Ongoing', tone: BadgeTone.success)
-                  : const StatusBadge(label: 'Done'),
+                  ? const StatusBadge(label: 'Current', tone: BadgeTone.success)
+                  : const StatusBadge(label: 'Completed'),
             ],
           ],
         ),
@@ -250,6 +250,7 @@ class _DateBlock extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surfaceMuted,
         borderRadius: BorderRadius.circular(Radii.card),
+        border: Border.all(color: AppColors.divider),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,

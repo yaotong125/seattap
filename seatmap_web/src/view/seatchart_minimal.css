@@ -1,0 +1,487 @@
+@import 'seatchart/dist/seatchart.min.css';
+
+:root {
+  --st-ink: #15191e;
+  --st-black: #000000;
+  --st-action: #ff5900;
+  --st-blue: #006ef5;
+  --st-success: #0d9926;
+  --st-success-ink: #0a7a1e;
+  --st-success-bg: #d1f4d2;
+  --st-info-bg: #d5e8fb;
+  --st-gray: #60646c;
+  --st-gray-tertiary: #8b8d98;
+  --st-border: #c4c6d0;
+  --st-divider: #e4e5ea;
+  --st-white: #ffffff;
+  --st-surface-muted: #f5f6f9;
+
+  /* Crisp vector cinema-chair silhouettes (backrest + seat cushion + twin armrests) */
+  --st-chair-empty: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Crect x='8' y='4' width='28' height='24' rx='6.5' fill='%23F5F6F9' stroke='%23C4C6D0' stroke-width='1.6'/%3E%3Crect x='2.5' y='17' width='5' height='17' rx='2.5' fill='%23E8EAF0' stroke='%23C4C6D0' stroke-width='1.3'/%3E%3Crect x='36.5' y='17' width='5' height='17' rx='2.5' fill='%23E8EAF0' stroke='%23C4C6D0' stroke-width='1.3'/%3E%3Crect x='8' y='30' width='28' height='8.5' rx='4' fill='%23ECEEF3' stroke='%23C4C6D0' stroke-width='1.5'/%3E%3C/svg%3E");
+  --st-chair-occupied: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Crect x='8' y='4' width='28' height='24' rx='6.5' fill='%2315191E'/%3E%3Crect x='2.5' y='17' width='5' height='17' rx='2.5' fill='%23333942'/%3E%3Crect x='36.5' y='17' width='5' height='17' rx='2.5' fill='%23333942'/%3E%3Crect x='8' y='30' width='28' height='8.5' rx='4' fill='%23232830'/%3E%3C/svg%3E");
+  --st-chair-selected: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Crect x='8' y='4' width='28' height='24' rx='6.5' fill='%23006EF5'/%3E%3Crect x='2.5' y='17' width='5' height='17' rx='2.5' fill='%23388DF7'/%3E%3Crect x='36.5' y='17' width='5' height='17' rx='2.5' fill='%23388DF7'/%3E%3Crect x='8' y='30' width='28' height='8.5' rx='4' fill='%230058C7'/%3E%3C/svg%3E");
+  --st-chair-checkedout: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Crect x='8' y='4' width='28' height='24' rx='6.5' fill='%23D1F4D2' stroke='%230D9926' stroke-width='1.6'/%3E%3Crect x='2.5' y='17' width='5' height='17' rx='2.5' fill='%23B7ECBA' stroke='%230D9926' stroke-width='1.3'/%3E%3Crect x='36.5' y='17' width='5' height='17' rx='2.5' fill='%23B7ECBA' stroke='%230D9926' stroke-width='1.3'/%3E%3Crect x='8' y='30' width='28' height='8.5' rx='4' fill='%23BCEEC0' stroke='%230D9926' stroke-width='1.5'/%3E%3C/svg%3E");
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--st-white);
+  color: var(--st-ink);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.st-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.st-chrome {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 20px 8px;
+  gap: 10px;
+  background: var(--st-white);
+  z-index: 5;
+}
+
+/* Header bar: venue type pill + legend (+ standalone preview switcher) */
+.st-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.st-venue-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--st-surface-muted);
+  border: 1px solid var(--st-divider);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--st-ink);
+}
+
+.st-demo-switcher {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  background: var(--st-surface-muted);
+  border: 1px solid var(--st-divider);
+  border-radius: 8px;
+  gap: 2px;
+}
+
+.st-demo-switcher[hidden] {
+  display: none;
+}
+
+.st-demo-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--st-gray);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.st-demo-btn[aria-pressed='true'] {
+  background: var(--st-white);
+  color: var(--st-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* Legend using matching cinema-chair icons */
+.st-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+
+.st-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--st-gray);
+}
+
+.st-legend-chair {
+  width: 15px;
+  height: 15px;
+  display: inline-block;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+}
+
+.st-legend-chair.st-chair-occupied {
+  background-image: var(--st-chair-occupied);
+}
+
+.st-legend-chair.st-chair-selected {
+  background-image: var(--st-chair-selected);
+}
+
+.st-legend-chair.st-chair-checkedout {
+  background-image: var(--st-chair-checkedout);
+}
+
+.st-legend-chair.st-chair-empty {
+  background-image: var(--st-chair-empty);
+}
+
+/* Front indicator: flat bar for Classroom, curved stage arc for Lecture Hall */
+.st-front-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.st-stage-arc {
+  display: none;
+  width: min(100%, 340px);
+  height: 18px;
+}
+
+.st-front-stage[data-venue-type='lecture_hall'] .st-stage-arc {
+  display: block;
+}
+
+.st-front-label {
+  width: 100%;
+  padding: 7px 12px;
+  background: var(--st-surface-muted);
+  border: 1px solid var(--st-divider);
+  border-radius: 8px;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.9px;
+  color: var(--st-gray);
+}
+
+.st-front-stage[data-venue-type='lecture_hall'] .st-front-label {
+  width: auto;
+  padding: 2px 12px;
+  background: transparent;
+  border: none;
+  color: var(--st-gray-tertiary);
+}
+
+.st-helper-banner {
+  padding: 7px 12px;
+  background: var(--st-info-bg);
+  color: var(--st-blue);
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.st-chart-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--st-white);
+}
+
+.st-zoom-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-block;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.st-zoom-stage.is-animating {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#seatchart-mount {
+  display: inline-block;
+  width: max-content;
+}
+
+/* Option A (Smart Reveal) Reset View Floating Button:
+ * Top-right corner directly below the Whiteboard / Lectern bar,
+ * semi-opaque frosted white body with crisp black recenter icon. */
+.st-reset-view-btn {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 20;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--st-divider);
+  background: rgba(255, 255, 255, 0.86);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--st-ink);
+  box-shadow: 0 2px 10px rgba(21, 25, 30, 0.1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.88);
+  pointer-events: none;
+  transition:
+    opacity 180ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease;
+}
+
+.st-reset-view-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.st-reset-view-btn.is-visible {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+
+.st-reset-view-btn:active {
+  transform: scale(0.94);
+  background: rgba(245, 246, 249, 0.94);
+}
+
+/* ---------------------------------------------------------------------------
+ * Seatchart Overrides — Cinema Chair Icons (Zero Boxes, Zero Student Names)
+ * -------------------------------------------------------------------------*/
+.sc-main-container {
+  padding: 4px 0 8px;
+  font-family: inherit;
+  justify-content: center;
+}
+
+.sc-right-container {
+  display: none !important;
+}
+
+.sc-map {
+  align-items: flex-end;
+}
+
+.sc-seat-indexer {
+  width: 22px;
+  height: 44px;
+  margin: 5px 3px 5px 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--st-gray-tertiary);
+}
+
+.sc-indexer-columns .sc-seat-indexer {
+  width: 44px;
+  height: 18px;
+  margin: 0 5px 6px;
+}
+
+.sc-spacer {
+  width: 22px;
+  height: 44px;
+  margin: 5px 0;
+}
+
+.sc-seats-container > .sc-spacer {
+  width: 100%;
+  height: 18px;
+  margin: 4px 0;
+  position: relative;
+}
+
+.sc-seats-container > .sc-spacer::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 50%;
+  border-top: 1px dashed var(--st-divider);
+}
+
+.sc-indexer-rows > .sc-spacer {
+  width: 22px;
+  height: 18px;
+  margin: 4px 3px 4px 0;
+}
+
+.sc-indexer-columns > .sc-spacer {
+  width: 22px;
+  height: 18px;
+  margin: 0 0 6px;
+}
+
+.sc-seat {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  margin: 5px;
+  padding: 0 0 11px 0;
+  border: none !important;
+  border-radius: 10px;
+  background-color: transparent !important;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 44px 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  line-height: 1;
+  text-align: center;
+  user-select: none;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
+}
+
+.sc-seat.sc-seat-available:hover {
+  opacity: 0.9;
+}
+
+.sc-seat:active {
+  transform: scale(0.94);
+}
+
+/* Cinema Chair State Variants */
+.sc-seat.st-seat-empty {
+  background-image: var(--st-chair-empty);
+  color: var(--st-gray);
+}
+
+.sc-seat.st-seat-occupied {
+  background-image: var(--st-chair-occupied);
+  color: var(--st-white);
+}
+
+.sc-seat.st-seat-checkedout {
+  background-image: var(--st-chair-checkedout);
+  color: var(--st-success-ink);
+}
+
+.sc-seat.sc-seat-selected {
+  opacity: 1 !important;
+  background-image: var(--st-chair-selected) !important;
+  color: var(--st-white) !important;
+  outline: 2px solid rgba(0, 110, 245, 0.35);
+  outline-offset: 2px;
+  transform: scale(1.04);
+}
+
+.sc-seat.st-seat-match {
+  outline: 2px solid var(--st-action) !important;
+  outline-offset: 2px;
+}
+
+.sc-seat.st-seat-verified::after {
+  content: '✓';
+  position: absolute;
+  top: 0;
+  right: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid var(--st-white);
+  background: var(--st-success);
+  color: var(--st-white);
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 10px;
+  text-align: center;
+}
+
+/* Lecture Hall Layout Adjustments (Tiered Auditorium Pitch) */
+.st-shell[data-venue-type='lecture_hall'] .sc-seat {
+  width: 38px;
+  height: 38px;
+  margin: 3.5px;
+  padding: 0 0 9px 0;
+  background-size: 38px 38px;
+  font-size: 9.5px;
+}
+
+.st-shell[data-venue-type='lecture_hall'] .sc-seat-indexer {
+  width: 20px;
+  height: 38px;
+  margin: 3.5px 4px 3.5px 0;
+  font-size: 10.5px;
+}
+
+.st-shell[data-venue-type='lecture_hall'] .sc-indexer-columns .sc-seat-indexer {
+  width: 38px;
+  height: 16px;
+  margin: 0 3.5px 6px;
+}
+
+.st-shell[data-venue-type='lecture_hall'] .sc-spacer {
+  width: 18px;
+  height: 38px;
+  margin: 3.5px 0;
+}
+
+.st-shell[data-venue-type='lecture_hall'] .sc-indexer-columns > .sc-spacer {
+  width: 18px;
+  height: 16px;
+  margin: 0 0 6px;
+}
+
+.st-shell[data-venue-type='lecture_hall'] .sc-seats-container > .sc-spacer,
+.st-shell[data-venue-type='lecture_hall'] .sc-indexer-rows > .sc-spacer {
+  height: 16px;
+}
+
+.st-shell[data-venue-type='lecture_hall'] .sc-seat-row {
+  padding-bottom: 2px;
+}
+
+.st-shell[data-venue-type='lecture_hall'] .sc-seat.st-seat-verified::after {
+  width: 11px;
+  height: 11px;
+  font-size: 7px;
+  line-height: 8px;
+  top: -1px;
+  right: 1px;
+}

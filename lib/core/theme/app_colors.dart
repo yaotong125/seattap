@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Brex-inspired palette (see References/brex.DESIGN.md §2).
+/// Brex-inspired palette (see design/brex.DESIGN.md §2).
 /// Orange is reserved for primary calls-to-action only.
 abstract final class AppColors {
   static const ink = Color(0xFF15191E);

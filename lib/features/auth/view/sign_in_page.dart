@@ -190,11 +190,11 @@ class _ErrorBanner extends StatelessWidget {
   }
 }
 
-/// Google SVG icon from `References/logos-google-icon.svg`.
+/// Google SVG icon from `assets/icons/logos-google-icon.svg`.
 class _GoogleGlyph extends StatelessWidget {
   const _GoogleGlyph();
 
-  static const _assetPath = 'References/logos-google-icon.svg';
+  static const _assetPath = 'assets/icons/logos-google-icon.svg';
 
   @override
   Widget build(BuildContext context) {

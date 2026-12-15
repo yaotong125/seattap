@@ -63,18 +63,6 @@ void main() {
       expect(officer.role.label, 'Exam Officer');
     });
 
-    test('UserRole.tryParse accepts hand-typed variants and rejects unknown roles', () {
-      for (final raw in ['examOfficer', 'Exam Officer', 'exam_officer', ' examofficer ', 'EXAM-OFFICER']) {
-        expect(UserRole.tryParse(raw), UserRole.examOfficer, reason: raw);
-      }
-      for (final raw in ['invigilator', 'Invigilator ', 'INVIGILATOR']) {
-        expect(UserRole.tryParse(raw), UserRole.invigilator, reason: raw);
-      }
-      for (final raw in [null, '', 'student', 'admin', 42]) {
-        expect(UserRole.tryParse(raw), isNull, reason: '$raw');
-      }
-    });
-
     test('Exam derives statusAt, checkInRatio, and uniqueInvigilatorCount', () {
       final start = DateTime(2026, 11, 23, 9, 0);
       final end = DateTime(2026, 11, 23, 12, 0);

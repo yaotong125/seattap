@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>SeatTap — Live Exam Seat Map</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main id="seatmap-shell" class="st-shell" data-venue-type="classroom">
+      <div class="st-chrome">
+        <header class="st-top-bar">
+          <span id="venue-type-badge" class="st-venue-pill">Classroom</span>
+          <div
+            id="demo-type-switcher"
+            class="st-demo-switcher"
+            role="group"
+            aria-label="Preview venue layout"
+            hidden
+          >
+            <button
+              type="button"
+              class="st-demo-btn"
+              data-demo-type="classroom"
+              aria-pressed="true"
+            >
+              Classroom
+            </button>
+            <button
+              type="button"
+              class="st-demo-btn"
+              data-demo-type="lecture_hall"
+              aria-pressed="false"
+            >
+              Lecture Hall
+            </button>
+          </div>
+        </header>
+
+        <div class="st-legend" aria-label="Seat map legend">
+          <span class="st-legend-item">
+            <span class="st-legend-chair st-chair-occupied" aria-hidden="true"></span>Occupied
+          </span>
+          <span class="st-legend-item">
+            <span class="st-legend-chair st-chair-selected" aria-hidden="true"></span>Selected
+          </span>
+          <span class="st-legend-item">
+            <span class="st-legend-chair st-chair-checkedout" aria-hidden="true"></span>Checked Out
+          </span>
+          <span class="st-legend-item">
+            <span class="st-legend-chair st-chair-empty" aria-hidden="true"></span>Empty
+          </span>
+        </div>
+
+        <div id="front-stage" class="st-front-stage" data-venue-type="classroom">
+          <svg
+            class="st-stage-arc"
+            viewBox="0 0 340 20"
+            fill="none"
+            aria-hidden="true"
+            preserveAspectRatio="none"
+          >
+            <path
+              d="M 10 16 Q 170 2 330 16"
+              stroke="#C4C6D0"
+              stroke-width="2.5"
+              stroke-linecap="round"
+            />
+          </svg>
+          <div id="front-stage-label" class="st-front-label">WHITEBOARD · INVIGILATOR DESK</div>
+        </div>
+
+        <div id="helper-banner" class="st-helper-banner" hidden></div>
+      </div>
+
+      <div id="chart-viewport" class="st-chart-viewport">
+        <div id="zoom-stage" class="st-zoom-stage">
+          <div id="seatchart-mount"></div>
+        </div>
+        <button
+          id="reset-view-btn"
+          type="button"
+          class="st-reset-view-btn"
+          aria-label="Reset seat map view"
+          title="Reset view"
+          aria-hidden="true"
+          tabindex="-1"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 9V6a2 2 0 0 1 2-2h3" />
+            <path d="M15 4h3a2 2 0 0 1 2 2v3" />
+            <path d="M20 15v3a2 2 0 0 1-2 2h-3" />
+            <path d="M9 20H6a2 2 0 0 1-2-2v-3" />
+            <circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

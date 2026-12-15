@@ -24,7 +24,11 @@ abstract final class Routes {
   static const passwordUpdated = '/settings/password-updated';
 
   static String exam(String id) => '/exam/$id';
-  static String ongoingExam(String id) => '/ongoing-exam/$id';
+  static String currentExam(String id) => '/current-exam/$id';
+  static String ongoingExam(String id) => currentExam(id);
+  static String examAttendance(String id) => '/current-exam/$id/attendance';
+  static String examAbsentees(String id) => '/current-exam/$id/absentees';
+  static String examChat(String id) => '/current-exam/$id/chat';
 
   /// Reachable while signed out; signed-in users are sent home from these.
   static const signedOutOnly = {welcome, onboarding, signIn, forgotPassword, resetSent};

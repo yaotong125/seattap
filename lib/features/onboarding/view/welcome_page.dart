@@ -37,7 +37,7 @@ class WelcomePage extends ConsumerWidget {
               Text('Welcome to SeatTap', style: t.headlineMedium, textAlign: TextAlign.center),
               const SizedBox(height: Gap.md),
               Text(
-                'Your exam invigilation companion — schedules, venues and seat '
+                'Your exam invigilation companion — schedules, venues, and seat '
                 'check-ins in one place.',
                 style: t.bodyLarge?.copyWith(color: AppColors.gray),
                 textAlign: TextAlign.center,

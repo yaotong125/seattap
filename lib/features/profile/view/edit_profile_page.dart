@@ -18,8 +18,12 @@ class EditProfilePage extends ConsumerStatefulWidget {
 
 class _EditProfilePageState extends ConsumerState<EditProfilePage> {
   final _formKey = GlobalKey<FormState>();
-  late final _name = TextEditingController(text: ref.read(editProfileViewModelProvider).user.displayName);
-  late final _phone = TextEditingController(text: ref.read(editProfileViewModelProvider).user.phone);
+  late final _name = TextEditingController(
+    text: ref.read(editProfileViewModelProvider).user?.displayName ?? '',
+  );
+  late final _phone = TextEditingController(
+    text: ref.read(editProfileViewModelProvider).user?.phone ?? '',
+  );
 
   @override
   void dispose() {
@@ -57,32 +61,25 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     }
   }
 
-  Future<bool> _confirmDiscard() async {
-    final discard = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Discard changes?'),
-        content: const Text('Your edits to this profile will be lost.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep editing')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
-            child: const Text('Discard'),
-          ),
-        ],
-      ),
-    );
-    return discard ?? false;
-  }
+  Future<bool> _confirmDiscard() => showAppConfirmDialog(
+        context,
+        title: 'Discard changes?',
+        message: 'Your edits to this profile will be lost.',
+        cancelLabel: 'Keep editing',
+        confirmLabel: 'Discard',
+        destructive: true,
+      );
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final state = ref.watch(editProfileViewModelProvider);
     final vm = ref.read(editProfileViewModelProvider.notifier);
-    final dirty = vm.isDirty(displayName: _name.text, phone: _phone.text);
     final user = state.user;
+    if (user == null) {
+      return Scaffold(appBar: AppBar(title: const Text('Edit profile')));
+    }
+    final dirty = vm.isDirty(displayName: _name.text, phone: _phone.text);
 
     return PopScope(
       canPop: !dirty || state.isSaving || state.discardConfirmed,
@@ -166,14 +163,18 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                   validator: Validators.phone,
                 ),
                 const SizedBox(height: Gap.xxl),
-                Text('Managed by your exam officer', style: t.labelMedium),
+                const SectionLabel('Account details'),
+                const SizedBox(height: Gap.xs),
+                Text('Managed by your Exam Officer', style: t.bodySmall),
                 const SizedBox(height: Gap.sm),
+                const Divider(),
                 InfoRow(icon: Icons.mail_outline, label: 'Email', value: user.email),
                 InfoRow(icon: Icons.verified_user_outlined, label: 'Role', value: user.role.label),
                 InfoRow(
                     icon: Icons.badge_outlined,
                     label: 'Staff ID',
-                    value: user.staffId.isEmpty ? '—' : user.staffId),
+                    value: user.staffId.isEmpty ? 'Not set' : user.staffId),
+                const Divider(),
                 const SizedBox(height: Gap.xxl),
                 PrimaryButton(
                   label: 'Save changes',

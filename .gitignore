@@ -47,5 +47,8 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Old pre-fix copy of the app kept locally; not part of the project
-/icon/
+# TypeScript Seat Map Web (Vercel)
+seatmap_web/node_modules/
+seatmap_web/dist/
+seatmap_web/.vercel/
+.vercel/

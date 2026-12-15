@@ -13,6 +13,9 @@ class Exam {
     required this.totalSeats,
     required this.checkedIn,
     required this.invigilatorIds,
+    this.building = '',
+    this.hall = '',
+    this.sections = const [],
   });
 
   final String id;
@@ -24,6 +27,11 @@ class Exam {
   final int totalSeats;
   final int checkedIn;
   final List<String> invigilatorIds;
+
+  /// Sprint 2 ERD fields (`building`, `hall`, `sections[]`).
+  final String building;
+  final String hall;
+  final List<String> sections;
 
   /// Derived from the schedule, never stored, so it can't drift out of date.
   ExamStatus statusAt(DateTime now) {
@@ -41,22 +49,47 @@ class Exam {
   static int uniqueInvigilatorCount(Iterable<Exam> exams) =>
       {for (final e in exams) ...e.invigilatorIds}.length;
 
+  /// Parses both Sprint 2 ERD documents (`code`, `hall`, `building`, `sections`,
+  /// `invigilators`, `no_of_attendees`, `startTime`, `endTime`) and legacy Sprint 1
+  /// documents (`courseCode`, `courseName`, `venue`, `invigilatorIds`, `checkedIn`,
+  /// `totalSeats`, `startAt`, `endAt`).
   static Exam? fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data();
-    final start = d?['startAt'];
-    final end = d?['endAt'];
-    // Skip malformed documents instead of crashing the whole list.
-    if (d == null || start is! Timestamp || end is! Timestamp) return null;
+    if (d == null) return null;
+    final start = d['startTime'] ?? d['startAt'];
+    final end = d['endTime'] ?? d['endAt'];
+    if (start is! Timestamp || end is! Timestamp) return null;
+
+    final code = ((d['code'] as String?) ?? (d['courseCode'] as String?) ?? '').trim();
+    final name = ((d['courseName'] as String?) ?? '').trim();
+    final building = ((d['building'] as String?) ?? '').trim();
+    final hall = ((d['hall'] as String?) ?? '').trim();
+    final legacyVenue = ((d['venue'] as String?) ?? '').trim();
+    final resolvedVenue = legacyVenue.isNotEmpty
+        ? legacyVenue
+        : (building.isNotEmpty && hall.isNotEmpty
+            ? '$building · $hall'
+            : (hall.isNotEmpty ? hall : (building.isNotEmpty ? building : 'Venue TBC')));
+
+    final rawInvigilators = (d['invigilators'] as List?) ?? (d['invigilatorIds'] as List?) ?? const [];
+    final rawSections = (d['sections'] as List?) ?? const [];
+    final checkedIn =
+        (d['no_of_attendees'] as num?)?.toInt() ?? (d['checkedIn'] as num?)?.toInt() ?? 0;
+    final totalSeats = (d['totalSeats'] as num?)?.toInt() ?? 24;
+
     return Exam(
       id: doc.id,
-      courseCode: (d['courseCode'] as String?) ?? '',
-      courseName: (d['courseName'] as String?) ?? 'Untitled exam',
-      venue: (d['venue'] as String?) ?? 'Venue TBC',
+      courseCode: code,
+      courseName: name.isNotEmpty ? name : (code.isNotEmpty ? code : 'Untitled exam'),
+      venue: resolvedVenue,
       startAt: start.toDate(),
       endAt: end.toDate(),
-      totalSeats: (d['totalSeats'] as num?)?.toInt() ?? 0,
-      checkedIn: (d['checkedIn'] as num?)?.toInt() ?? 0,
-      invigilatorIds: List<String>.from(d['invigilatorIds'] as List? ?? const []),
+      totalSeats: totalSeats,
+      checkedIn: checkedIn,
+      invigilatorIds: rawInvigilators.map((e) => e.toString()).toList(),
+      building: building,
+      hall: hall,
+      sections: rawSections.map((e) => e.toString()).toList(),
     );
   }
 }

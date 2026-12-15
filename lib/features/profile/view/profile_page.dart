@@ -51,7 +51,7 @@ class ProfilePage extends ConsumerWidget {
           InfoRow(
               icon: Icons.badge_outlined,
               label: 'Staff ID',
-              value: user.staffId.isEmpty ? '—' : user.staffId),
+              value: user.staffId.isEmpty ? 'Not set' : user.staffId),
           InfoRow(
               icon: Icons.phone_outlined,
               label: 'Phone',

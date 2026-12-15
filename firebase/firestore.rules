@@ -7,6 +7,26 @@ service cloud.firestore {
       return signedIn()
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'examOfficer';
     }
+    function isAssignedToExam(examData) {
+      return isExamOfficer()
+        || ('invigilators' in examData && request.auth.uid in examData.invigilators)
+        || ('invigilatorIds' in examData && request.auth.uid in examData.invigilatorIds);
+    }
+    function isValidTextChatMessage(data) {
+      return (!('type' in data) || data.type == 'text')
+        && data.text is string
+        && data.text.size() > 0
+        && data.text.size() <= 1000;
+    }
+    function isValidAttachmentChatMessage(data) {
+      return ('type' in data && data.type in ['image', 'file'])
+        && data.attachmentUrl is string
+        && data.attachmentUrl.size() > 0
+        && data.attachmentUrl.size() <= 950000
+        && (!('text' in data) || (data.text is string && data.text.size() <= 1000))
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 255))
+        && (!('fileSize' in data) || (data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 10485760));
+    }
 
     // Profiles are created by exam officers in the console; users may edit only
     // their own display name, phone and photo.
@@ -22,12 +42,58 @@ service cloud.firestore {
       allow create, delete: if false;
     }
 
-    // Signed-in users can read exams (so invigilator details can show the total
-    // active invigilator count alongside exam officer dashboards).
-    // Sprint 1 is read-only from the app.
+    // Reference master data provisioned in Firebase Console (Sprint 2 ERD).
+    match /students/{matricId} {
+      allow read: if signedIn();
+      allow write: if isExamOfficer();
+    }
+
+    match /courses/{code} {
+      allow read: if signedIn();
+      allow write: if isExamOfficer();
+    }
+
+    match /enrollments/{enrollmentId} {
+      allow read: if signedIn();
+      allow write: if isExamOfficer();
+    }
+
+    match /venues/{venueId} {
+      allow read: if signedIn();
+      allow write: if isExamOfficer();
+    }
+
+    // Exams + live Sprint 2 attendance & invigilator chat subcollections.
     match /exams/{examId} {
       allow read: if signedIn();
-      allow write: if false;
+      allow create, delete: if isExamOfficer();
+      allow update: if isExamOfficer()
+        || (signedIn()
+            && isAssignedToExam(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['no_of_attendees', 'checkedIn', 'updatedAt']));
+
+      match /attendances/{matricId} {
+        allow read: if signedIn();
+        allow create, update, delete: if signedIn()
+          && isAssignedToExam(get(/databases/$(database)/documents/exams/$(examId)).data);
+      }
+
+      match /messages/{messageId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && isAssignedToExam(get(/databases/$(database)/documents/exams/$(examId)).data)
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.senderName is string
+          && request.resource.data.senderName.size() > 0
+          && request.resource.data.senderName.size() <= 120
+          && (!('senderPhotoUrl' in request.resource.data)
+              || (request.resource.data.senderPhotoUrl is string
+                  && request.resource.data.senderPhotoUrl.size() <= 125000))
+          && (isValidTextChatMessage(request.resource.data)
+              || isValidAttachmentChatMessage(request.resource.data));
+        allow update, delete: if false;
+      }
     }
   }
 }

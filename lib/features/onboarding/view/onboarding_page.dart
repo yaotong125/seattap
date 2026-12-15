@@ -75,7 +75,8 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                           height: 64,
                           decoration: BoxDecoration(
                             color: AppColors.surfaceMuted,
-                            borderRadius: BorderRadius.circular(Radii.card * 2),
+                            borderRadius: BorderRadius.circular(Radii.dialog),
+                            border: Border.all(color: AppColors.divider),
                           ),
                           child: Icon(s.icon, size: 32, color: AppColors.ink),
                         ),

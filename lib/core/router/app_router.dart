@@ -7,6 +7,10 @@ import '../../features/auth/model/user_repository.dart';
 import '../../features/auth/view/forgot_password_page.dart';
 import '../../features/auth/view/sign_in_outcome_pages.dart';
 import '../../features/auth/view/sign_in_page.dart';
+import '../../features/current_exam/view/attendance_page.dart';
+import '../../features/current_exam/view/chat_room_page.dart';
+import '../../features/current_exam/view/contact_absentees_page.dart';
+import '../../features/current_exam/view/current_exam_page.dart';
 import '../../features/exams/view/exam_details_page.dart';
 import '../../features/exams/view/exam_officer_dashboard_page.dart';
 import '../../features/exams/view/exams_list_page.dart';
@@ -89,8 +93,27 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, s) => ExamDetailsPage(examId: s.pathParameters['id']!),
       ),
       GoRoute(
+        path: '/current-exam/:id',
+        builder: (_, s) => CurrentExamPage(examId: s.pathParameters['id']!),
+        routes: [
+          GoRoute(
+            path: 'attendance',
+            builder: (_, s) => AttendancePage(examId: s.pathParameters['id']!),
+          ),
+          GoRoute(
+            path: 'absentees',
+            builder: (_, s) => ContactAbsenteesPage(examId: s.pathParameters['id']!),
+          ),
+          GoRoute(
+            path: 'chat',
+            builder: (_, s) => ChatRoomPage(examId: s.pathParameters['id']!),
+          ),
+        ],
+      ),
+      // Legacy route alias kept for backward compatibility
+      GoRoute(
         path: '/ongoing-exam/:id',
-        builder: (_, s) => OngoingExamDetailsPage(examId: s.pathParameters['id']!),
+        builder: (_, s) => CurrentExamPage(examId: s.pathParameters['id']!),
       ),
       GoRoute(path: Routes.notifications, builder: (_, _) => const NotificationsPage()),
       GoRoute(

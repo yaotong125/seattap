@@ -8,8 +8,7 @@ plugins {
 android {
     namespace = "com.utm.seattap"
     compileSdk = flutter.compileSdkVersion
-    // Use the installed NDK (flutter.ndkVersion asks for 28.2, which isn't fully installed here).
-    ndkVersion = "30.0.16248370"
+    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -36,9 +35,6 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
-            // R8 shrinking needs more temp disk than this machine has free.
-            isMinifyEnabled = false
-            isShrinkResources = false
         }
     }
 }

@@ -23,8 +23,8 @@ class OnboardingViewModel extends Notifier<OnboardingState> {
     ),
     (
       icon: Icons.event_seat_outlined,
-      title: 'Check in seats quickly',
-      body: 'Track attendance for the ongoing exam and see progress in real time.',
+      title: 'Check in students quickly',
+      body: 'Scan matric cards via NFC to assign seats and track live attendance.',
     ),
     (
       icon: Icons.notifications_none_rounded,

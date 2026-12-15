@@ -15,7 +15,7 @@ class EditProfileState {
     this.discardConfirmed = false,
   });
 
-  final AppUser user;
+  final AppUser? user;
   final Uint8List? newPhoto;
   final bool isSaving;
   final bool discardConfirmed;
@@ -37,12 +37,15 @@ class EditProfileState {
 
 class EditProfileViewModel extends Notifier<EditProfileState> {
   @override
-  EditProfileState build() => EditProfileState(user: ref.read(currentUserProvider)!);
+  EditProfileState build() => EditProfileState(user: ref.read(currentUserProvider));
 
-  bool isDirty({required String displayName, required String phone}) =>
-      state.newPhoto != null ||
-      displayName.trim() != state.user.displayName ||
-      phone.trim() != state.user.phone;
+  bool isDirty({required String displayName, required String phone}) {
+    final user = state.user;
+    if (user == null) return false;
+    return state.newPhoto != null ||
+        displayName.trim() != user.displayName ||
+        phone.trim() != user.phone;
+  }
 
   Future<bool> pickPhoto() async {
     try {
@@ -62,17 +65,18 @@ class EditProfileViewModel extends Notifier<EditProfileState> {
   }
 
   Future<bool> save({required String displayName, required String phone}) async {
-    if (state.isSaving) return false;
+    final user = state.user;
+    if (user == null || state.isSaving) return false;
     state = state.copyWith(isSaving: true);
     try {
       String? photoUrl;
       if (state.newPhoto != null) {
         photoUrl = await ref
             .read(profilePhotoRepositoryProvider)
-            .upload(state.user.uid, state.newPhoto!);
+            .upload(user.uid, state.newPhoto!);
       }
       await ref.read(userRepositoryProvider).updateProfile(
-            state.user.uid,
+            user.uid,
             displayName: displayName.trim(),
             phone: phone.trim(),
             photoUrl: photoUrl,

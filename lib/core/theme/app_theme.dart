@@ -13,9 +13,9 @@ abstract final class AppTheme {
       headlineSmall: GoogleFonts.inter(
           fontSize: 24, fontWeight: FontWeight.w500, height: 1.2, color: AppColors.black),
       titleLarge: GoogleFonts.inter(
-          fontSize: 20, fontWeight: FontWeight.w500, height: 1.2, color: AppColors.ink),
+          fontSize: 20, fontWeight: FontWeight.w500, height: 1.25, color: AppColors.ink),
       titleMedium: GoogleFonts.inter(
-          fontSize: 16, fontWeight: FontWeight.w500, height: 1.5, color: AppColors.ink),
+          fontSize: 16, fontWeight: FontWeight.w500, height: 1.45, color: AppColors.ink),
       bodyLarge: GoogleFonts.inter(fontSize: 16, height: 1.5, color: AppColors.ink),
       bodyMedium: GoogleFonts.inter(fontSize: 14, height: 1.5, color: AppColors.ink),
       bodySmall: GoogleFonts.inter(fontSize: 12, height: 1.5, color: AppColors.gray),
@@ -70,6 +70,8 @@ abstract final class AppTheme {
           disabledBackgroundColor: AppColors.border.withValues(alpha: 0.5),
           disabledForegroundColor: AppColors.grayTertiary,
           minimumSize: buttonSize,
+          elevation: 0,
+          shadowColor: Colors.transparent,
           shape: buttonShape,
           textStyle: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w500),
         ).copyWith(
@@ -81,7 +83,7 @@ abstract final class AppTheme {
           foregroundColor: AppColors.ink,
           minimumSize: buttonSize,
           shape: buttonShape,
-          side: const BorderSide(color: AppColors.ink),
+          side: const BorderSide(color: AppColors.border),
           textStyle: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w500),
         ),
       ),
@@ -124,12 +126,17 @@ abstract final class AppTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: AppColors.white,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.dialog),
+          side: const BorderSide(color: AppColors.divider),
+        ),
         titleTextStyle: text.titleLarge,
         contentTextStyle: text.bodyMedium?.copyWith(color: AppColors.gray),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
+        elevation: 0,
         backgroundColor: AppColors.ink,
         contentTextStyle: GoogleFonts.inter(fontSize: 14, color: AppColors.white),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.button)),

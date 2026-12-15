@@ -35,7 +35,7 @@ class ExamOfficerDashboardPage extends ConsumerWidget {
               children: [
                 Expanded(child: _StatCard(label: 'Today\'s exams', value: data.todayExams.length)),
                 const SizedBox(width: Gap.md),
-                Expanded(child: _StatCard(label: 'Ongoing', value: data.ongoingCount)),
+                Expanded(child: _StatCard(label: 'Current', value: data.ongoingCount)),
                 const SizedBox(width: Gap.md),
                 Expanded(child: _StatCard(label: 'Invigilators', value: data.invigilatorCount)),
               ],
@@ -84,6 +84,7 @@ class _StatCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppColors.surfaceMuted,
           borderRadius: BorderRadius.circular(Radii.card),
+          border: Border.all(color: AppColors.divider),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.center,

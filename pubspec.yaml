@@ -47,6 +47,16 @@ dependencies:
   intl: ^0.20.3
   google_fonts: ^9.0.0
   flutter_svg: ^2.5.0
+  nfc_manager: ^4.4.0
+  audioplayers: ^6.8.1
+  firebase_in_app_messaging: ^0.10.2
+  webview_flutter: ^4.14.1
+  flutter_chat_ui: ^2.12.0
+  flutter_chat_core: ^2.9.1
+  flyer_chat_text_message: ^2.6.1
+  flyer_chat_image_message: ^2.3.1
+  flyer_chat_file_message: ^2.4.1
+  file_selector: ^1.1.0
 
 dev_dependencies:
   flutter_test:
@@ -70,7 +80,11 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
-    - References/logos-google-icon.svg
+    - assets/icons/logos-google-icon.svg
+    - assets/icons/whatsapp-icon.png
+    - assets/audios/scan_success.wav
+    - assets/audios/scan_error.wav
+    - assets/audios/scan_info.wav
 
   # To add assets to your application, add an assets section, like this:
   # assets:

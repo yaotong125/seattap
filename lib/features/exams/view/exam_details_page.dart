@@ -1,9 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/router/routes.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../core/widgets/radial_charts.dart';
+import '../../auth/model/app_user.dart';
+import '../../auth/model/user_repository.dart';
+import '../../current_exam/view/current_exam_page.dart';
 import '../model/exam.dart';
 import '../viewmodel/exam_details_viewmodel.dart';
 import 'widgets/exam_widgets.dart';
@@ -16,6 +22,7 @@ class ExamDetailsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final detailsAsync = ref.watch(examDetailsViewModelProvider(examId));
+    final currentUser = ref.watch(currentUserProvider);
     final t = Theme.of(context).textTheme;
 
     return Scaffold(
@@ -23,7 +30,8 @@ class ExamDetailsPage extends ConsumerWidget {
       body: detailsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, _) => Center(
-          child: ExamsErrorState(onRetry: () => ref.invalidate(examDetailsViewModelProvider(examId))),
+          child: ExamsErrorState(
+              onRetry: () => ref.invalidate(examDetailsViewModelProvider(examId))),
         ),
         data: (details) {
           if (details == null) {
@@ -32,11 +40,14 @@ class ExamDetailsPage extends ConsumerWidget {
             );
           }
           final exam = details.exam;
+          final canManageSession = details.status == ExamStatus.ongoing &&
+              currentUser?.role != UserRole.examOfficer;
+
           return ListView(
             padding: const EdgeInsets.all(Gap.xl),
             children: [
               switch (details.status) {
-                ExamStatus.ongoing => const StatusBadge(label: 'Ongoing', tone: BadgeTone.success),
+                ExamStatus.ongoing => const StatusBadge(label: 'Current', tone: BadgeTone.success),
                 ExamStatus.upcoming => const StatusBadge(label: 'Upcoming', tone: BadgeTone.info),
                 ExamStatus.completed => const StatusBadge(label: 'Completed'),
               },
@@ -64,7 +75,18 @@ class ExamDetailsPage extends ConsumerWidget {
               ),
               const Divider(),
               const SizedBox(height: Gap.xl),
-              SeatProgress(exam: exam),
+              ExamAttendanceRadialCard(
+                checkedIn: exam.checkedIn,
+                totalSeats: exam.totalSeats,
+              ),
+              if (canManageSession) ...[
+                const SizedBox(height: Gap.xxl),
+                FilledButton.icon(
+                  onPressed: () => context.push(Routes.currentExam(exam.id)),
+                  icon: const Icon(Icons.event_seat_outlined, size: 18),
+                  label: const Text('Manage Current Exam'),
+                ),
+              ],
             ],
           );
         },
@@ -73,25 +95,12 @@ class ExamDetailsPage extends ConsumerWidget {
   }
 }
 
-/// Invigilator exam management screen accessed by tapping the "Ongoing Exam"
-/// card on Invigilator: Home. Dedicated solely to session management (Sprint 2
-/// placeholder), with general exam details kept on [ExamDetailsPage].
+/// Live session management screen accessed from the "Current exam" card on
+/// Invigilator Home; delegates directly to the Sprint 2 [CurrentExamPage].
 class OngoingExamDetailsPage extends StatelessWidget {
   const OngoingExamDetailsPage({super.key, required this.examId});
   final String examId;
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Ongoing Exam Details')),
-      body: const Center(
-        child: EmptyState(
-          icon: Icons.qr_code_scanner_outlined,
-          title: 'Manage exam',
-          message: 'Attendance scanning, seat management, and live invigilation tools '
-              'will be available here in Sprint 2.',
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => CurrentExamPage(examId: examId);
 }

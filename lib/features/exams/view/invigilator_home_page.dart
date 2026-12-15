@@ -30,7 +30,7 @@ class InvigilatorHomePage extends ConsumerWidget {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, 0),
           sliver: SliverList.list(children: [
-            const SectionHeader(title: 'Ongoing exam'),
+            const SectionHeader(title: 'Current exam'),
             const SizedBox(height: Gap.sm),
             if (data.ongoing.isEmpty)
               const AppCard(

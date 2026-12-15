@@ -26,22 +26,12 @@ class UserRepository {
   }
 
   /// One-off lookup used during sign-in ("Is Email Registered?").
-  ///
-  /// Always asks the server. A default `get()` silently falls back to the
-  /// offline cache when Firestore is slow or unreachable, and that cache can
-  /// still hold "no such document" from an attempt made before the profile was
-  /// created — which wrongly showed "Account not registered". If the server
-  /// can't be reached this throws `unavailable`, shown as a network error.
   Future<AppUser?> fetch(User authUser) async =>
-      _map(authUser, await _doc(authUser.uid).get(const GetOptions(source: Source.server)));
+      _map(authUser, await _doc(authUser.uid).get());
 
   /// Live profile; emits null when the profile is missing or invalid.
-  /// A "missing" snapshot that only comes from the local cache is skipped,
-  /// so a stale cache entry can't sign a registered user out.
-  Stream<AppUser?> watch(User authUser) => _doc(authUser.uid)
-      .snapshots(includeMetadataChanges: true)
-      .where((s) => s.exists || !s.metadata.isFromCache)
-      .map((s) => _map(authUser, s));
+  Stream<AppUser?> watch(User authUser) =>
+      _doc(authUser.uid).snapshots().map((s) => _map(authUser, s));
 
   Future<void> updateProfile(
     String uid, {

@@ -2,18 +2,33 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:seattap/core/services/in_app_messaging_service.dart';
+import 'package:seattap/core/services/sound_effect_service.dart';
 import 'package:seattap/core/theme/app_theme.dart';
+import 'package:seattap/core/widgets/radial_charts.dart';
+import 'package:seattap/features/auth/model/app_user.dart';
+import 'package:seattap/features/auth/model/user_repository.dart';
 import 'package:seattap/features/auth/view/sign_in_outcome_pages.dart';
 import 'package:seattap/features/auth/view/sign_in_page.dart';
+import 'package:seattap/features/current_exam/model/current_exam_repository.dart';
+import 'package:seattap/features/current_exam/view/widgets/seat_map_renderer.dart';
 import 'package:seattap/features/exams/model/exam.dart';
 import 'package:seattap/features/exams/model/exam_repository.dart';
 import 'package:seattap/features/exams/view/exam_details_page.dart';
+import 'package:seattap/features/exams/view/exam_officer_dashboard_page.dart';
+import 'package:seattap/features/exams/view/invigilator_home_page.dart';
 import 'package:seattap/features/settings/view/change_password_page.dart';
 
 Widget _wrap(Widget child, {List<dynamic> overrides = const []}) {
   return ProviderScope(
-    overrides: overrides.cast(),
+    key: UniqueKey(),
+    overrides: [
+      inAppMessagingServiceProvider.overrideWithValue(NoopInAppMessagingService()),
+      soundEffectServiceProvider.overrideWithValue(NoopSoundEffectService()),
+      ...overrides,
+    ].cast(),
     child: MaterialApp(
+      key: UniqueKey(),
       theme: AppTheme.light(),
       home: child,
     ),
@@ -50,21 +65,114 @@ void main() {
     expect(find.byIcon(Icons.close), findsOneWidget);
   });
 
-  testWidgets('OngoingExamDetailsPage is solely for management without exam details',
-      (tester) async {
-    await tester.pumpWidget(_wrap(const OngoingExamDetailsPage(examId: 'mock-ongoing-1')));
-    await tester.pump();
-    expect(find.text('Ongoing Exam Details'), findsOneWidget);
-    expect(find.text('Manage exam'), findsOneWidget);
-    expect(find.text('Mobile Application Programming'), findsNothing);
-    expect(find.text('Seats checked in'), findsNothing);
+  testWidgets(
+    'OngoingExamDetailsPage delegates to live CurrentExamPage with seat map & Current badge',
+    (tester) async {
+      final demoRepo = InMemoryCurrentExamRepository.seededDemo();
+      await tester.pumpWidget(
+        _wrap(
+          const OngoingExamDetailsPage(examId: 'mock-ongoing-1'),
+          overrides: [currentExamRepositoryProvider.overrideWithValue(demoRepo)],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Current'), findsOneWidget);
+      expect(find.text('Ongoing'), findsNothing);
+      expect(find.byType(SeatMapRenderer), findsOneWidget);
+      expect(find.text('Attendance'), findsOneWidget);
+      expect(find.text('Scan'), findsOneWidget);
+      expect(find.text('Chat'), findsOneWidget);
 
-    await tester.pumpWidget(_wrap(const ExamDetailsPage(examId: 'mock-ongoing-1')));
-    await tester.pump();
-    expect(find.text('Exam details'), findsOneWidget);
-    expect(find.text('Mobile Application Programming'), findsOneWidget);
-    expect(find.text('Seats checked in'), findsOneWidget);
-  });
+      final now = DateTime.now();
+      final mockExam = Exam(
+        id: 'mock-ongoing-1',
+        courseCode: 'SECJ3033',
+        courseName: 'Mobile Application Programming',
+        venue: 'N28A · Exam Hall A',
+        startAt: now.subtract(const Duration(minutes: 15)),
+        endAt: now.add(const Duration(hours: 2)),
+        totalSeats: 24,
+        checkedIn: 18,
+        invigilatorIds: const ['u1'],
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          const ExamDetailsPage(examId: 'mock-ongoing-1'),
+          overrides: [
+            examProvider('mock-ongoing-1').overrideWith((ref) => Stream.value(mockExam)),
+            allExamsProvider.overrideWith((ref) => Stream.value([mockExam])),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Exam details'), findsOneWidget);
+      expect(find.text('Current'), findsOneWidget);
+      expect(find.text('Ongoing'), findsNothing);
+      expect(find.text('Mobile Application Programming'), findsOneWidget);
+      expect(find.text('ATTENDANCE'), findsOneWidget);
+      expect(find.byType(RadialChartShape), findsOneWidget);
+      expect(find.text('Attendees'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'InvigilatorHomePage and ExamOfficerDashboardPage use "Current" instead of "Ongoing"',
+    (tester) async {
+      final now = DateTime.now();
+      final activeExam = Exam(
+        id: 'e1',
+        courseCode: 'SECJ3033',
+        courseName: 'Mobile Application Programming',
+        venue: 'N28A · Exam Hall A',
+        startAt: now.subtract(const Duration(minutes: 20)),
+        endAt: now.add(const Duration(hours: 2)),
+        totalSeats: 24,
+        checkedIn: 18,
+        invigilatorIds: const ['u1'],
+      );
+      const invigilator = AppUser(
+        uid: 'u1',
+        email: 'ahmad@graduate.utm.my',
+        role: UserRole.invigilator,
+        displayName: 'Dr. Ahmad Faiz',
+      );
+      const officer = AppUser(
+        uid: 'u2',
+        email: 'examofficer@graduate.utm.my',
+        role: UserRole.examOfficer,
+        displayName: 'Siti Nurhaliza',
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          const InvigilatorHomePage(),
+          overrides: [
+            currentUserProvider.overrideWithValue(invigilator),
+            visibleExamsProvider.overrideWith((ref) => Stream.value([activeExam])),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Current exam'), findsOneWidget);
+      expect(find.text('Current'), findsOneWidget);
+      expect(find.text('Ongoing exam'), findsNothing);
+      expect(find.text('Ongoing'), findsNothing);
+
+      await tester.pumpWidget(
+        _wrap(
+          const ExamOfficerDashboardPage(),
+          overrides: [
+            currentUserProvider.overrideWithValue(officer),
+            visibleExamsProvider.overrideWith((ref) => Stream.value([activeExam])),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Current'), findsWidgets);
+      expect(find.text('Ongoing'), findsNothing);
+    },
+  );
 
   testWidgets('ExamDetailsPage displays total unique invigilator count for that day',
       (tester) async {

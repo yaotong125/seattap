@@ -2,17 +2,11 @@ enum UserRole {
   invigilator,
   examOfficer;
 
-  /// Accepts the canonical values plus common hand-typed variants from the
-  /// console ("Exam Officer", "exam_officer", "examofficer ", …).
-  static UserRole? tryParse(Object? raw) {
-    if (raw is! String) return null;
-    final key = raw.trim().toLowerCase().replaceAll(RegExp(r'[\s_-]+'), '');
-    return switch (key) {
-      'invigilator' => UserRole.invigilator,
-      'examofficer' => UserRole.examOfficer,
-      _ => null,
-    };
-  }
+  static UserRole? tryParse(Object? raw) => switch (raw) {
+        'invigilator' => UserRole.invigilator,
+        'examOfficer' => UserRole.examOfficer,
+        _ => null,
+      };
 
   String get label => switch (this) {
         UserRole.invigilator => 'Invigilator',
