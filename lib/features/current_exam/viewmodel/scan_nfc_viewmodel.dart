@@ -243,7 +243,7 @@ class ScanNfcViewModel extends Notifier<ScanNfcState> {
             message: 'Student exam submission and hall exit have been recorded.',
             detailRows: [
               ('Student', formatStudentIdentity(attendance.studentName, attendance.matricId)),
-              ('Seat Number', attendance.seatCode),
+              ('Seat Number', attendance.seatCode.isEmpty ? 'Unassigned' : attendance.seatCode),
               (
                 'Checked Out',
                 Fmt.time(attendance.checkedOutAt ?? DateTime.now()),
@@ -265,7 +265,7 @@ class ScanNfcViewModel extends Notifier<ScanNfcState> {
             message: 'This student has already submitted their exam and checked out.',
             detailRows: [
               ('Student', formatStudentIdentity(attendance.studentName, attendance.matricId)),
-              ('Seat Number', attendance.seatCode),
+              ('Seat Number', attendance.seatCode.isEmpty ? 'Unassigned' : attendance.seatCode),
               if (attendance.checkedOutAt != null)
                 ('Checked Out', Fmt.time(attendance.checkedOutAt!)),
             ],

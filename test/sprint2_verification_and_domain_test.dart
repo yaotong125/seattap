@@ -247,7 +247,14 @@ void main() {
 
       final removed = await repo.removeStudentFromSeat(examId: 'exam-1', seatCode: 'B2');
       expect(removed.clearedSeatCode, 'B2');
-      expect(removed.remainingCheckedIn, 17);
+      expect(removed.remainingCheckedIn, 18);
+
+      // Re-scanning an already checked-in student whose seat was cleared assigns
+      // a new seat without double-counting attendance.
+      final reassigned = await repo.checkInStudent(examId: 'exam-1', rawMatricId: '2210482');
+      expect(reassigned, isA<CheckInSuccess>());
+      expect((reassigned as CheckInSuccess).attendance.seatCode, isNotEmpty);
+      expect(reassigned.session.noOfAttendees, 18);
     });
   });
 

@@ -174,7 +174,7 @@ Future<bool> showRemoveConfirmDialog(
     title: 'Remove Student?',
     message:
         'Remove ${formatStudentIdentity(occupant.studentName, occupant.matricId)} from Seat ${occupant.seatCode}? '
-        'This will clear their seat allocation for this exam.',
+        'This will clear their seat allocation without removing their attendance record.',
     confirmLabel: 'Confirm',
     cancelLabel: 'Cancel',
     destructive: true,

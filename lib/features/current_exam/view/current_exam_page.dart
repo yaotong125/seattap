@@ -150,7 +150,8 @@ class _CurrentExamPageState extends ConsumerState<CurrentExamPage> {
     final attendances = attendancesAsync.value ?? const <ExamAttendance>[];
     final unreadChatCount = ref.watch(unreadChatCountProvider(widget.examId));
     final bySeat = <String, ExamAttendance>{
-      for (final a in attendances) a.seatCode: a,
+      for (final a in attendances)
+        if (a.seatCode.isNotEmpty) a.seatCode: a,
     };
     final sheetMode = vm.sheetModeFor(bySeat);
     final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;

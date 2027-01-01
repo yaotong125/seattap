@@ -599,13 +599,15 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
 
     final passed = verification as EnrollmentVerificationPassed;
     final list = _attendances.putIfAbsent(examId, () => []);
-    for (final existing in list) {
-      if (existing.matricId == passed.matricId) {
-        return CheckInAlreadyCheckedIn(attendance: existing);
-      }
+    final existingIdx = list.indexWhere((a) => a.matricId == passed.matricId);
+    if (existingIdx != -1 && list[existingIdx].seatCode.isNotEmpty) {
+      return CheckInAlreadyCheckedIn(attendance: list[existingIdx]);
     }
 
-    final occupiedSeats = list.map((a) => a.seatCode).toSet();
+    final occupiedSeats = list
+        .map((a) => a.seatCode)
+        .where((s) => s.isNotEmpty)
+        .toSet();
     final allSeats = session.venue.generateSeatCodes();
     final plans = _seatPlans[examId] ?? const <SeatPlanEntry>[];
     String? plannedSeat;
@@ -632,16 +634,24 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
       return CheckInHallFull(matricId: passed.matricId, venueDisplay: session.hallDisplay);
     }
 
-    final student = _students[passed.matricId];
-    final record = ExamAttendance(
-      matricId: passed.matricId,
-      studentName: (student != null && student.name.isNotEmpty) ? student.name : passed.matricId,
-      section: passed.section,
-      seatCode: assignedSeat,
-      checkedInAt: _clock(),
-    );
+    final ExamAttendance record;
+    if (existingIdx != -1) {
+      // Student is already checked in (their seat was cleared via Remove):
+      // reassign a seat without double-counting attendance.
+      record = list[existingIdx].copyWith(seatCode: assignedSeat);
+      list[existingIdx] = record;
+    } else {
+      final student = _students[passed.matricId];
+      record = ExamAttendance(
+        matricId: passed.matricId,
+        studentName: (student != null && student.name.isNotEmpty) ? student.name : passed.matricId,
+        section: passed.section,
+        seatCode: assignedSeat,
+        checkedInAt: _clock(),
+      );
+      list.add(record);
+    }
 
-    list.add(record);
     _attendanceCtrl.add(null);
     _sessionCtrl.add(null);
 
@@ -761,7 +771,10 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
     if (idx == -1) {
       throw StateError('No student is currently allocated to seat $normSeat.');
     }
-    final removed = list.removeAt(idx);
+    final removed = list[idx];
+    // Preserve the student's check-in record and only clear their seat allocation
+    // so attendance / checkedIn counts do not drop when removing a seat.
+    list[idx] = removed.copyWith(seatCode: '');
     _attendanceCtrl.add(null);
     _sessionCtrl.add(null);
     final cap = _sessions[examId]?.totalCapacity ?? 24;
@@ -1042,10 +1055,156 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
 
   @override
   Stream<ExamSessionInfo?> watchSession(String examId) {
-    return _db.collection('exams').doc(examId).snapshots().asyncMap(_hydrateSession);
+    final controller = StreamController<ExamSessionInfo?>();
+    StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? examSub;
+    StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? venueSub;
+
+    DocumentSnapshot<Map<String, dynamic>>? latestExamDoc;
+    String? watchedVenueKey;
+    Venue? latestVenue;
+    String? cachedCourseCode;
+    String cachedCourseName = '';
+    var generation = 0;
+
+    void emitCurrent() {
+      if (controller.isClosed) return;
+      final examDoc = latestExamDoc;
+      if (examDoc == null || !examDoc.exists || examDoc.data() == null) {
+        controller.add(null);
+        return;
+      }
+      controller.add(
+        _buildSession(
+          examDoc,
+          courseName: cachedCourseName,
+          venue: latestVenue,
+        ),
+      );
+    }
+
+    controller.onListen = () {
+      examSub = _db.collection('exams').doc(examId).snapshots().listen(
+        (doc) async {
+          final gen = ++generation;
+          latestExamDoc = doc;
+
+          final d = doc.data();
+          if (!doc.exists || d == null) {
+            await venueSub?.cancel();
+            venueSub = null;
+            watchedVenueKey = null;
+            latestVenue = null;
+            if (gen == generation) emitCurrent();
+            return;
+          }
+
+          final code = ((d['code'] as String?) ?? (d['courseCode'] as String?) ?? '')
+              .trim()
+              .toUpperCase();
+          var courseName = ((d['courseName'] as String?) ?? '').trim();
+          if (courseName.isEmpty && code.isNotEmpty) {
+            if (cachedCourseCode == code && cachedCourseName.isNotEmpty) {
+              courseName = cachedCourseName;
+            } else {
+              courseName = await _fetchCourseName(code);
+              if (controller.isClosed || gen != generation) return;
+            }
+          }
+          cachedCourseCode = code;
+          cachedCourseName = courseName;
+
+          final building = ((d['building'] as String?) ?? '').trim();
+          final hall = ((d['hall'] as String?) ?? (d['venue'] as String?) ?? '').trim();
+          final venueKey = '$building|$hall';
+
+          if (venueKey != watchedVenueKey) {
+            await venueSub?.cancel();
+            venueSub = null;
+            watchedVenueKey = venueKey;
+            latestVenue = null;
+
+            final resolved = await _resolveVenueRefAndInitial(building: building, hall: hall);
+            if (controller.isClosed || gen != generation) return;
+
+            latestVenue = resolved.venue;
+            emitCurrent();
+
+            final venueRef = resolved.ref;
+            if (venueRef != null) {
+              venueSub = venueRef.snapshots().listen(
+                (vSnap) {
+                  if (controller.isClosed || gen != generation) return;
+                  latestVenue =
+                      (vSnap.exists && vSnap.data() != null) ? Venue.fromMap(vSnap.data()!) : null;
+                  emitCurrent();
+                },
+                onError: (_) {
+                  // Keep rendering with fallback/last-known venue if listener errors transiently.
+                },
+              );
+            }
+          } else {
+            emitCurrent();
+          }
+        },
+        onError: controller.addError,
+      );
+    };
+
+    controller.onCancel = () async {
+      await venueSub?.cancel();
+      await examSub?.cancel();
+    };
+
+    return controller.stream;
   }
 
-  Future<ExamSessionInfo?> _hydrateSession(DocumentSnapshot<Map<String, dynamic>> doc) async {
+  Future<String> _fetchCourseName(String code) async {
+    try {
+      final courseDoc = await _db.collection('courses').doc(code).get();
+      if (courseDoc.exists && courseDoc.data() != null) {
+        return Course.fromMap(courseDoc.id, courseDoc.data()!).name;
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  Future<({DocumentReference<Map<String, dynamic>>? ref, Venue? venue})>
+      _resolveVenueRefAndInitial({
+    required String building,
+    required String hall,
+  }) async {
+    if (hall.isEmpty) return (ref: null, venue: null);
+    final candidates = canonicalVenueHallCandidates(hall);
+    try {
+      for (final candidate in candidates) {
+        final docId = building.isNotEmpty ? '${building}_$candidate' : candidate;
+        final docRef = _db.collection('venues').doc(docId);
+        final vDoc = await docRef.get();
+        if (vDoc.exists && vDoc.data() != null) {
+          return (ref: docRef, venue: Venue.fromMap(vDoc.data()!));
+        }
+        final vQuery = await _db
+            .collection('venues')
+            .where('hall', isEqualTo: candidate)
+            .limit(1)
+            .get();
+        if (vQuery.docs.isNotEmpty) {
+          final match = vQuery.docs.first;
+          return (ref: match.reference, venue: Venue.fromMap(match.data()));
+        }
+      }
+    } catch (_) {}
+    if (candidates.isEmpty) return (ref: null, venue: null);
+    final primaryDocId = building.isNotEmpty ? '${building}_${candidates.first}' : candidates.first;
+    return (ref: _db.collection('venues').doc(primaryDocId), venue: null);
+  }
+
+  ExamSessionInfo? _buildSession(
+    DocumentSnapshot<Map<String, dynamic>> doc, {
+    required String courseName,
+    Venue? venue,
+  }) {
     final d = doc.data();
     if (!doc.exists || d == null) return null;
 
@@ -1055,41 +1214,9 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
         .map((e) => e.toString().trim().toUpperCase())
         .where((e) => e.isNotEmpty)
         .toList();
-    var courseName = ((d['courseName'] as String?) ?? '').trim();
-    if (courseName.isEmpty && code.isNotEmpty) {
-      try {
-        final courseDoc = await _db.collection('courses').doc(code).get();
-        if (courseDoc.exists && courseDoc.data() != null) {
-          courseName = Course.fromMap(courseDoc.id, courseDoc.data()!).name;
-        }
-      } catch (_) {}
-    }
 
     final building = ((d['building'] as String?) ?? '').trim();
     final hall = ((d['hall'] as String?) ?? (d['venue'] as String?) ?? '').trim();
-
-    Venue? venue;
-    if (hall.isNotEmpty) {
-      try {
-        for (final candidate in canonicalVenueHallCandidates(hall)) {
-          final docId = building.isNotEmpty ? '${building}_$candidate' : candidate;
-          final vDoc = await _db.collection('venues').doc(docId).get();
-          if (vDoc.exists && vDoc.data() != null) {
-            venue = Venue.fromMap(vDoc.data()!);
-            break;
-          }
-          final vQuery = await _db
-              .collection('venues')
-              .where('hall', isEqualTo: candidate)
-              .limit(1)
-              .get();
-          if (vQuery.docs.isNotEmpty) {
-            venue = Venue.fromMap(vQuery.docs.first.data());
-            break;
-          }
-        }
-      } catch (_) {}
-    }
 
     final legacySeats = (d['totalSeats'] as num?)?.toInt() ?? 24;
     final resolvedVenue = venue ?? Venue.fallback(venueName: hall, totalSeats: legacySeats);
@@ -1126,6 +1253,23 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
       endTime: endTime,
       venue: resolvedVenue,
     );
+  }
+
+  Future<ExamSessionInfo?> _hydrateSession(DocumentSnapshot<Map<String, dynamic>> doc) async {
+    final d = doc.data();
+    if (!doc.exists || d == null) return null;
+
+    final code = ((d['code'] as String?) ?? (d['courseCode'] as String?) ?? '').trim().toUpperCase();
+    var courseName = ((d['courseName'] as String?) ?? '').trim();
+    if (courseName.isEmpty && code.isNotEmpty) {
+      courseName = await _fetchCourseName(code);
+    }
+
+    final building = ((d['building'] as String?) ?? '').trim();
+    final hall = ((d['hall'] as String?) ?? (d['venue'] as String?) ?? '').trim();
+    final resolved = await _resolveVenueRefAndInitial(building: building, hall: hall);
+
+    return _buildSession(doc, courseName: courseName, venue: resolved.venue);
   }
 
   @override
@@ -1315,12 +1459,15 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
         .toList();
 
     for (final existing in existingRecords) {
-      if (existing.matricId == passed.matricId) {
+      if (existing.matricId == passed.matricId && existing.seatCode.isNotEmpty) {
         return CheckInAlreadyCheckedIn(attendance: existing);
       }
     }
 
-    final occupiedSeats = existingRecords.map((a) => a.seatCode).toSet();
+    final occupiedSeats = existingRecords
+        .map((a) => a.seatCode)
+        .where((s) => s.isNotEmpty)
+        .toSet();
     final allSeats = session.venue.generateSeatCodes();
     String? plannedSeat;
     final reservedForOthers = <String>{};
@@ -1365,7 +1512,15 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     await _db.runTransaction((tx) async {
       final freshAtt = await tx.get(attRef);
       if (freshAtt.exists && freshAtt.data() != null) {
-        existingFromTx = ExamAttendance.fromMap(freshAtt.id, freshAtt.data()!);
+        final existing = ExamAttendance.fromMap(freshAtt.id, freshAtt.data()!);
+        if (existing.seatCode.isNotEmpty) {
+          existingFromTx = existing;
+          return;
+        }
+        // Student is already checked in (seat was cleared via Remove):
+        // assign a new seat without incrementing attendance counts again.
+        tx.update(attRef, {'seatCode': assignedSeat});
+        newRecord = existing.copyWith(seatCode: assignedSeat);
         return;
       }
       tx.set(attRef, newRecord.toMap());
@@ -1396,7 +1551,10 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
             .toList()
           ..sort((a, b) => a.checkedInAt.compareTo(b.checkedInAt));
         if (sortedSame.isNotEmpty && sortedSame.first.matricId != passed.matricId) {
-          final takenNow = refreshedRecords.map((r) => r.seatCode).toSet();
+          final takenNow = refreshedRecords
+              .map((r) => r.seatCode)
+              .where((s) => s.isNotEmpty)
+              .toSet();
           final reallocated = RandomSeatAllocator.pickAvailableSeat(
             allSeats: allSeats,
             occupiedSeats: takenNow,
@@ -1557,15 +1715,12 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     final targetDoc = targetSnap.docs.first;
     final target = ExamAttendance.fromMap(targetDoc.id, targetDoc.data());
 
-    await _attendancesCol(examId).doc(target.matricId).delete();
+    // Keep the student's attendance record (they are already checked in) and
+    // only clear their seat allocation so checked-in / attendance counts stay intact.
+    await _attendancesCol(examId).doc(target.matricId).update({'seatCode': ''});
     // Server-side count() aggregation avoids downloading all attendance documents.
     final remainingCountSnap = await _attendancesCol(examId).count().get();
     final nextCount = remainingCountSnap.count ?? 0;
-    await examRef.update({
-      'no_of_attendees': nextCount,
-      'checkedIn': nextCount,
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
 
     return RemoveSeatResult(
       clearedSeatCode: normSeat,

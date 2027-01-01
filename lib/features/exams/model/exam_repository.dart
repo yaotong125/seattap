@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -142,10 +144,145 @@ class ExamRepository {
     return parsed;
   }
 
-  Stream<Exam?> watchOne(String id) => _col
-      .doc(id)
-      .snapshots()
-      .asyncMap((doc) => _hydrateCapacityIfNeeded(doc, Exam.fromDoc(doc)));
+  Exam _withCapacity(Exam parsed, int? cap) {
+    if (cap == null || cap <= 0 || cap == parsed.totalSeats) return parsed;
+    return Exam(
+      id: parsed.id,
+      courseCode: parsed.courseCode,
+      courseCodes: parsed.courseCodes,
+      courseName: parsed.courseName,
+      venue: parsed.venue,
+      startAt: parsed.startAt,
+      endAt: parsed.endAt,
+      totalSeats: cap,
+      checkedIn: parsed.checkedIn,
+      invigilatorIds: parsed.invigilatorIds,
+      authInvigilatorTokens: parsed.authInvigilatorTokens,
+      building: parsed.building,
+      hall: parsed.hall,
+      sections: parsed.sections,
+    );
+  }
+
+  int? _capacityFromVenueData(Map<String, dynamic>? venueData) {
+    if (venueData == null) return null;
+    final r = (venueData['row'] as num?)?.toInt() ?? 0;
+    final c = (venueData['column'] as num?)?.toInt() ?? 0;
+    return (r > 0 && c > 0) ? r * c : null;
+  }
+
+  Future<({DocumentReference<Map<String, dynamic>>? ref, int? capacity})>
+      _resolveVenueCapacityRef({
+    required String building,
+    required String hall,
+  }) async {
+    if (hall.isEmpty) return (ref: null, capacity: null);
+    final candidates = canonicalVenueHallCandidates(hall);
+    try {
+      for (final candidate in candidates) {
+        final docId = building.isNotEmpty ? '${building}_$candidate' : candidate;
+        final docRef = _db.collection('venues').doc(docId);
+        final vDoc = await docRef.get();
+        if (vDoc.exists && vDoc.data() != null) {
+          return (ref: docRef, capacity: _capacityFromVenueData(vDoc.data()));
+        }
+        final q = await _db
+            .collection('venues')
+            .where('hall', isEqualTo: candidate)
+            .limit(1)
+            .get();
+        if (q.docs.isNotEmpty) {
+          final match = q.docs.first;
+          return (ref: match.reference, capacity: _capacityFromVenueData(match.data()));
+        }
+      }
+    } catch (_) {}
+    if (candidates.isEmpty) return (ref: null, capacity: null);
+    final primaryDocId = building.isNotEmpty ? '${building}_${candidates.first}' : candidates.first;
+    return (ref: _db.collection('venues').doc(primaryDocId), capacity: null);
+  }
+
+  Stream<Exam?> watchOne(String id) {
+    final controller = StreamController<Exam?>();
+    StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? examSub;
+    StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? venueSub;
+
+    Exam? latestExam;
+    String? watchedVenueKey;
+    int? latestCapacity;
+    var generation = 0;
+
+    void emitCurrent() {
+      if (controller.isClosed) return;
+      final exam = latestExam;
+      controller.add(exam == null ? null : _withCapacity(exam, latestCapacity));
+    }
+
+    controller.onListen = () {
+      examSub = _col.doc(id).snapshots().listen(
+        (doc) async {
+          final gen = ++generation;
+          final parsed = Exam.fromDoc(doc);
+          latestExam = parsed;
+
+          if (parsed == null || parsed.hall.isEmpty) {
+            await venueSub?.cancel();
+            venueSub = null;
+            watchedVenueKey = null;
+            latestCapacity = null;
+            if (gen == generation) emitCurrent();
+            return;
+          }
+
+          final venueKey = '${parsed.building}|${parsed.hall}';
+          if (venueKey != watchedVenueKey) {
+            await venueSub?.cancel();
+            venueSub = null;
+            watchedVenueKey = venueKey;
+            latestCapacity = null;
+
+            final resolved = await _resolveVenueCapacityRef(
+              building: parsed.building,
+              hall: parsed.hall,
+            );
+            if (controller.isClosed || gen != generation) return;
+
+            latestCapacity = resolved.capacity;
+            if (latestCapacity != null) {
+              _venueCapacityCache['${parsed.building}_${parsed.hall}'] = latestCapacity!;
+            }
+            emitCurrent();
+
+            final venueRef = resolved.ref;
+            if (venueRef != null) {
+              venueSub = venueRef.snapshots().listen(
+                (vSnap) {
+                  if (controller.isClosed || gen != generation) return;
+                  latestCapacity =
+                      vSnap.exists ? _capacityFromVenueData(vSnap.data()) : null;
+                  if (latestCapacity != null) {
+                    _venueCapacityCache['${parsed.building}_${parsed.hall}'] = latestCapacity!;
+                  }
+                  emitCurrent();
+                },
+                onError: (_) {},
+              );
+            }
+          } else {
+            emitCurrent();
+          }
+        },
+        onError: controller.addError,
+      );
+    };
+
+    controller.onCancel = () async {
+      await venueSub?.cancel();
+      await examSub?.cancel();
+    };
+
+    return controller.stream;
+  }
 
   /// Batch-imports validated exams and missing course docs without wiping live
   /// attendance on re-import. Matches lecturer names against `/users` so
