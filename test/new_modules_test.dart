@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:excel/excel.dart';
 import 'package:flutter_chat_core/flutter_chat_core.dart';
 import 'package:flutter_chat_ui/flutter_chat_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,10 +16,13 @@ import 'package:seattap/core/services/sound_effect_service.dart';
 import 'package:seattap/core/theme/app_theme.dart';
 import 'package:seattap/core/widgets/radial_charts.dart';
 import 'package:seattap/features/current_exam/model/chat_attachment_repository.dart';
+import 'package:seattap/features/current_exam/model/current_exam_repository.dart';
 import 'package:seattap/features/current_exam/model/flyer_chat_mapper.dart';
-import 'package:seattap/features/current_exam/model/seatchart_bridge_payload.dart';
+import 'package:seattap/features/current_exam/model/seat_map_utils.dart';
 import 'package:seattap/features/current_exam/model/sprint2_models.dart';
-import 'package:seattap/features/current_exam/view/widgets/seatchart_webview.dart';
+import 'package:seattap/features/exams/model/exam_ai_inference_service.dart';
+import 'package:seattap/features/exams/model/exam_import_parser.dart';
+import 'package:seattap/features/exams/model/pdf_ocr_service.dart';
 
 // 1x1 transparent PNG bytes for testing inline image rendering in FlyerChatImageMessage.
 final Uint8List _kTinyPng = base64Decode(
@@ -63,66 +67,127 @@ void main() {
     test('returns null when hall is full', () {
       final pick = RandomSeatAllocator.pickAvailableSeat(
         allSeats: const ['A1', 'A2'],
-        occupiedSeats: const {'A1', 'A2'},
+        occupiedSeats: const {'a1', ' A2 '},
       );
       expect(pick, isNull);
     });
+
+    test('pickSeatForCheckIn assigns randomly when randomize is true and follows manual plan when false', () async {
+      final repo = InMemoryCurrentExamRepository.seededDemo(
+        examId: 'exam-plan',
+        random: math.Random(7),
+      );
+
+      // Add Nadia Azman (2210118) -> D4 to the manual assignment plan.
+      await repo.assignSeatsManually(
+        examId: 'exam-plan',
+        assignments: const [
+          ManualSeatAssignment(
+            seatCode: 'D4',
+            student: Student(matricId: '2210118', name: 'Nadia Azman', phoneNo: '+60 12-345 6781'),
+            section: '01',
+          ),
+        ],
+      );
+
+      // Manual plan must NOT alter live attendances (still 18 checked in).
+      final liveBefore = await repo.watchAttendances('exam-plan').first;
+      expect(liveBefore.length, 18);
+
+      // When randomize is false, check-in follows the manual plan (D4).
+      final outcome = await repo.checkInStudent(
+        examId: 'exam-plan',
+        rawMatricId: '2210118',
+        randomSeatAssignment: false,
+      );
+      expect(outcome, isA<CheckInSuccess>());
+      expect((outcome as CheckInSuccess).attendance.seatCode, 'D4');
+
+      // Pure helper: when planned seat is taken or missing, avoids reserved seats when possible.
+      final fallback = RandomSeatAllocator.pickSeatForCheckIn(
+        allSeats: const ['A1', 'A2', 'A3'],
+        occupiedSeats: const {'A1'},
+        randomize: false,
+        plannedSeatForStudent: null,
+        reservedSeatsForOthers: const {'A2'},
+      );
+      expect(fallback, 'A3');
+    });
   });
 
-  group('Seatchart WebView Bridge Contract', () {
-    test('serializes Venue type, aisles, occupants, selection, and search query safely into JS script',
-        () {
-      const venue = Venue(
-        hall: 'DK 1',
-        building: 'N28A',
-        type: VenueType.lectureHall,
-        row: 8,
-        column: 8,
-        aisle: 2,
-        aisles: [2, 6],
-      );
-      final occ = ExamAttendance(
-        matricId: '2210482',
-        studentName: "Aina O'Connor",
-        section: '01',
-        seatCode: 'B2',
-        checkedInAt: DateTime(2026, 12, 10, 9, 0),
-        isVerified: true,
-      );
-      final state = SeatMapBridgeState.fromDomain(
-        venue: venue,
-        bySeat: {'B2': occ},
-        selectedSeats: const ['b2'],
-        searchQuery: ' aina ',
-      );
+  group('SeatSearchMatcher', () {
+    final aina = ExamAttendance(
+      matricId: '2210482',
+      studentName: 'Aina Sofea',
+      section: '01',
+      seatCode: 'B2',
+      checkedInAt: DateTime(2026, 12, 10, 9, 0),
+    );
+    final utmStudent = ExamAttendance(
+      matricId: 'A22EC0123',
+      studentName: 'Farah Nabila',
+      section: '01',
+      seatCode: 'C4',
+      checkedInAt: DateTime(2026, 12, 10, 9, 0),
+    );
 
-      final json = state.toJson();
-      final venueJson = json['venue'] as Map;
-      expect(venueJson['row'], 8);
-      expect(venueJson['column'], 8);
-      expect(venueJson['aisle'], 2);
-      expect(venueJson['aisles'], [2, 6]);
-      expect(venueJson['type'], 'lecture_hall');
-      expect(json['selectedSeats'], ['B2']);
-      expect(json['searchQuery'], 'aina');
+    test('matches exact seat codes without A1->A10/AA1 or row/column substring false positives', () {
+      expect(SeatSearchMatcher.normalizeSeatCodeQuery('Seat b02'), 'B2');
+      expect(SeatSearchMatcher.normalizeSeatCodeQuery('A'), isNull);
+      expect(SeatSearchMatcher.normalizeSeatCodeQuery('1'), isNull);
+      expect(SeatSearchMatcher.normalizeSeatCodeQuery('A22EC0123'), isNull);
+      expect(SeatSearchMatcher.normalizeSeatCodeQuery('B220001'), isNull);
 
-      final script = buildSeatMapBridgeUpdateScript(state);
-      expect(script, contains('window.SeatTapBridge.updateState('));
-      expect(script, contains("O'Connor"));
-
-      final uri = buildSeatMapWebUri(
-        baseUrl: kDefaultSeatMapWebUrl,
-        venue: venue,
-        examId: 'exam-1',
-      );
-      expect(uri.queryParameters['mode'], 'webview');
-      expect(uri.queryParameters['type'], 'lecture_hall');
-      expect(uri.queryParameters['rows'], '8');
-      expect(uri.queryParameters['cols'], '8');
-      expect(uri.queryParameters['aisle'], '2');
-      expect(uri.queryParameters['aisles'], '2,6');
+      expect(SeatSearchMatcher.matchesQuery(rawQuery: 'A1', seatCode: 'A1', occupant: null), isTrue);
+      expect(SeatSearchMatcher.matchesQuery(rawQuery: 'A1', seatCode: 'A10', occupant: null), isFalse);
+      expect(SeatSearchMatcher.matchesQuery(rawQuery: 'A1', seatCode: 'AA1', occupant: null), isFalse);
+      expect(SeatSearchMatcher.matchesQuery(rawQuery: 'A', seatCode: 'A1', occupant: null), isFalse);
+      expect(SeatSearchMatcher.matchesQuery(rawQuery: '1', seatCode: 'A1', occupant: null), isFalse);
+      expect(SeatSearchMatcher.matchesQuery(rawQuery: 'Seat B2', seatCode: 'B2', occupant: aina), isTrue);
     });
 
+    test('prevents seat-code queries from colliding with UTM Matric IDs and supports exact highlight',
+        () {
+      expect(
+        SeatSearchMatcher.matchesQuery(rawQuery: 'A2', seatCode: 'C4', occupant: utmStudent),
+        isFalse,
+      );
+      expect(
+        SeatSearchMatcher.matchesQuery(rawQuery: 'A22EC0123', seatCode: 'C4', occupant: utmStudent),
+        isTrue,
+      );
+      expect(
+        SeatSearchMatcher.matchesQuery(rawQuery: '  aina   sofea ', seatCode: 'B2', occupant: aina),
+        isTrue,
+      );
+      expect(
+        SeatSearchMatcher.isSeatHighlighted(
+          seatCode: 'A2',
+          occupant: null,
+          highlightedSeatCode: 'a02',
+        ),
+        isTrue,
+      );
+      expect(
+        SeatSearchMatcher.isSeatHighlighted(
+          seatCode: 'A20',
+          occupant: null,
+          highlightedSeatCode: 'A2',
+        ),
+        isFalse,
+      );
+      expect(
+        SeatSearchMatcher.isSeatHighlighted(
+          seatCode: 'C4',
+          occupant: utmStudent,
+          highlightedSeatCode: 'A2',
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('Venue Inference, Download Service & Multi-Format Exam Import Parser', () {
     test('infers classroom vs lecture hall venue types and formats student identity', () {
       expect(VenueType.fromRaw('classroom'), VenueType.classroom);
       expect(VenueType.fromRaw('lecture hall'), VenueType.lectureHall);
@@ -146,22 +211,109 @@ void main() {
       expect(inferred, 'desk_photo.png');
     });
 
-    test('parses incoming ready, seatTap, and selectionChanged bridge events', () {
-      expect(
-        SeatMapBridgeEvent.tryParse('{"type":"ready"}'),
-        isA<SeatMapBridgeReadyEvent>(),
+    test('parses CSV, Excel (.xlsx), and PDF schedules via AI inference and rejects JSON and unsupported formats',
+        () async {
+      final fakePdf = _FakePdfDocumentProcessor(
+        isScanned: true,
+        ocrText: 'Course Code: SECR2043\nCourse Name: Operating Systems\nBuilding: N28A\nHall: DK 1\n',
       );
-      final tap = SeatMapBridgeEvent.tryParse('{"type":"seatTap","seatCode":"c3"}');
-      expect(tap, isA<SeatMapBridgeSeatTapEvent>());
-      expect((tap as SeatMapBridgeSeatTapEvent).seatCode, 'C3');
+      final csvAi = _FakeExamAiService([
+        {
+          'courseCodes': ['SECJ3033'],
+          'courseName': 'Mobile Application Programming',
+          'date': '2026-12-20',
+          'startTime': '09:00',
+          'endTime': '11:30',
+          'sections': ['01', '02'],
+          'totalStudents': '24',
+          'building': 'N28A',
+          'hall': 'Exam Hall A',
+        },
+      ]);
 
-      final sel = SeatMapBridgeEvent.tryParse(
-        '{"type":"selectionChanged","selectedSeats":["b2","b3"]}',
+      // 1. Unsupported format
+      final unsupported = await ExamImportParser.parseFile(
+        fileName: 'notes.txt',
+        bytes: Uint8List.fromList(utf8.encode('hello')),
+        pdfProcessor: fakePdf,
+        aiService: csvAi,
       );
-      expect(sel, isA<SeatMapBridgeSelectionChangedEvent>());
-      expect((sel as SeatMapBridgeSelectionChangedEvent).selectedSeats, ['B2', 'B3']);
+      expect(unsupported, isA<ExamImportUnsupportedFormat>());
 
-      expect(SeatMapBridgeEvent.tryParse('not-json'), isNull);
+      // 2. JSON explicitly rejected
+      final jsonRes = await ExamImportParser.parseFile(
+        fileName: 'schedule.json',
+        bytes: Uint8List.fromList(utf8.encode('[{"code":"SECV2113"}]')),
+        pdfProcessor: fakePdf,
+        aiService: csvAi,
+      );
+      expect(jsonRes, isA<ExamImportUnsupportedFormat>());
+
+      // 3. CSV
+      const csvText = 'code,course_name,building,hall,date,start_time,end_time,sections,total_seats\n'
+          'SECJ3033,Mobile Application Programming,N28A,Exam Hall A,2026-12-20,09:00,11:30,"01,02",24\n';
+      final csvRes = await ExamImportParser.parseFile(
+        fileName: 'schedule.csv',
+        bytes: Uint8List.fromList(utf8.encode(csvText)),
+        pdfProcessor: fakePdf,
+        aiService: csvAi,
+      );
+      expect(csvRes, isA<ExamImportSuccess>());
+      final csvExams = (csvRes as ExamImportSuccess).exams;
+      expect(csvExams.length, 1);
+      expect(csvExams.first.courseCode, 'SECJ3033');
+      expect(csvExams.first.sections, ['01', '02']);
+
+      // 4. Minimal valid .xlsx built with excel package
+      final wb = Excel.createExcel();
+      final sheet = wb[wb.getDefaultSheet() ?? 'Sheet1'];
+      sheet.appendRow([TextCellValue('code'), TextCellValue('course_name'), TextCellValue('venue')]);
+      sheet.appendRow([TextCellValue('SECD2523'), TextCellValue('Database'), TextCellValue('N28A MPK 1')]);
+      final xlsxBytes = Uint8List.fromList(wb.encode()!);
+      final xlsxAi = _FakeExamAiService([
+        {
+          'courseCodes': ['SECD2523'],
+          'courseName': 'Database',
+          'date': '2026-12-23',
+          'startTime': '14:00',
+          'endTime': '16:00',
+          'building': 'N28A',
+          'hall': 'MPK 1',
+        },
+      ]);
+      final xlsxRes = await ExamImportParser.parseFile(
+        fileName: 'timetable.xlsx',
+        bytes: xlsxBytes,
+        pdfProcessor: fakePdf,
+        aiService: xlsxAi,
+      );
+      expect(xlsxRes, isA<ExamImportSuccess>());
+      expect((xlsxRes as ExamImportSuccess).exams.first.courseCode, 'SECD2523');
+
+      // 5. Scanned PDF via OCR -> AI inference
+      final pdfAi = _FakeExamAiService([
+        {
+          'courseCodes': ['SECR2043'],
+          'courseName': 'Operating Systems',
+          'date': '2026-12-22',
+          'startTime': '09:00',
+          'endTime': '11:30',
+          'sections': ['01', '02'],
+          'building': 'N28A',
+          'hall': 'DK 1',
+        },
+      ]);
+      final pdfRes = await ExamImportParser.parseFile(
+        fileName: 'exam_slip.pdf',
+        bytes: Uint8List.fromList(utf8.encode('%PDF-1.4 fake')),
+        pdfProcessor: fakePdf,
+        aiService: pdfAi,
+      );
+      expect(pdfRes, isA<ExamImportSuccess>());
+      final pdfExam = (pdfRes as ExamImportSuccess).exams.first;
+      expect(pdfExam.courseCode, 'SECR2043');
+      expect(pdfExam.hall, 'DK 1');
+      expect(pdfExam.sections, ['01', '02']);
     });
   });
 
@@ -341,26 +493,38 @@ void main() {
       expect(SoundCue.info.assetPath, 'audios/scan_info.wav');
     });
 
-    test('SeatMapBridgeEvent parses viewportChanged and builds resetView script', () {
-      final event = SeatMapBridgeEvent.tryParse(
-        '{"type":"viewportChanged","isDefaultView":false,"scale":1.65}',
-      );
-      expect(event, isA<SeatMapBridgeViewportChangedEvent>());
-      final viewportEvent = event as SeatMapBridgeViewportChangedEvent;
-      expect(viewportEvent.isDefaultView, isFalse);
-      expect(viewportEvent.scale, closeTo(1.65, 0.001));
-      expect(buildSeatMapBridgeResetViewScript(), contains('window.SeatTapBridge.resetView()'));
-    });
-
-    test('scan_error.wav and scan_info.wav have elevated peak amplitudes (>85% full scale)', () {
-      final errorPeak = _readWavPeakAmplitude('assets/audios/scan_error.wav');
-      final infoPeak = _readWavPeakAmplitude('assets/audios/scan_info.wav');
-      final successPeak = _readWavPeakAmplitude('assets/audios/scan_success.wav');
-
-      expect(errorPeak, greaterThan(28000));
-      expect(infoPeak, greaterThan(28000));
-      expect(errorPeak, greaterThan(successPeak * 2));
-      expect(infoPeak, greaterThan(successPeak * 2));
+    test('all 6 WAV audio cues have balanced amplitude, headroom, and near-zero endpoints', () {
+      for (final cue in SoundCue.values) {
+        final peak = _readWavPeakAmplitude('assets/${cue.assetPath}');
+        expect(peak, greaterThan(12000), reason: '${cue.name} peak too quiet');
+        expect(peak, lessThan(28000), reason: '${cue.name} peak too close to clipping');
+        expect(cue.defaultVolume, SoundCue.unifiedVolume);
+      }
     });
   });
+}
+
+class _FakePdfDocumentProcessor implements PdfDocumentProcessor {
+  const _FakePdfDocumentProcessor({required this.isScanned, required this.ocrText});
+  final bool isScanned;
+  final String ocrText;
+
+  @override
+  Future<PdfInspectionResult> inspectPdf(Uint8List pdfBytes) async => PdfInspectionResult(
+        isScannedPdf: isScanned,
+        embeddedText: isScanned ? '' : 'Embedded digital schedule text',
+        pageCount: 1,
+      );
+
+  @override
+  Future<String> renderAndRecognizeText(Uint8List pdfBytes) async => ocrText;
+}
+
+class _FakeExamAiService implements ExamScheduleAiService {
+  const _FakeExamAiService(this.items);
+  final List<Map<String, dynamic>> items;
+
+  @override
+  Future<List<Map<String, dynamic>>> extractRawSchedules(ExamScheduleInput input) async =>
+      items;
 }

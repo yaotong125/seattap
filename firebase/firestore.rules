@@ -3,14 +3,39 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function hasExamOfficerRole(user) {
+      return user != null
+        && 'role' in user.data
+        && user.data.role == 'examOfficer';
+    }
     function isExamOfficer() {
-      return signedIn()
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'examOfficer';
+      return signedIn() && hasExamOfficerRole(currentUserDoc());
+    }
+    function isIdInExamInvigilators(examData, id) {
+      return id is string
+        && id.trim().size() > 0
+        && (('invigilators' in examData
+              && examData.invigilators is list
+              && id in examData.invigilators)
+            || ('invigilatorIds' in examData
+                && examData.invigilatorIds is list
+                && id in examData.invigilatorIds));
+    }
+    function isAssignedToExamWithUser(examData, user) {
+      return hasExamOfficerRole(user)
+        || (user != null
+            && (('staffId' in user.data
+                  && isIdInExamInvigilators(examData, user.data.staffId))
+                || ('officialName' in user.data
+                  && isIdInExamInvigilators(examData, user.data.officialName))));
     }
     function isAssignedToExam(examData) {
-      return isExamOfficer()
-        || ('invigilators' in examData && request.auth.uid in examData.invigilators)
-        || ('invigilatorIds' in examData && request.auth.uid in examData.invigilatorIds);
+      return signedIn()
+        && (isIdInExamInvigilators(examData, request.auth.uid)
+            || isAssignedToExamWithUser(examData, currentUserDoc()));
     }
     function isValidTextChatMessage(data) {
       return (!('type' in data) || data.type == 'text')
@@ -29,7 +54,7 @@ service cloud.firestore {
     }
 
     // Profiles are created by exam officers in the console; users may edit only
-    // their own display name, phone and photo.
+    // their own display name, phone, and photo.
     match /users/{userId} {
       allow read: if signedIn() && (request.auth.uid == userId || isExamOfficer());
       allow update: if signedIn()
@@ -42,7 +67,17 @@ service cloud.firestore {
       allow create, delete: if false;
     }
 
-    // Reference master data provisioned in Firebase Console (Sprint 2 ERD).
+    // Notifications visible to authenticated staff; users may mark items read.
+    match /notifications/{notificationId} {
+      allow read: if signedIn();
+      allow create: if isExamOfficer();
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['readBy']);
+      allow delete: if isExamOfficer();
+    }
+
+    // Reference master data provisioned in Firebase Console.
     match /students/{matricId} {
       allow read: if signedIn();
       allow write: if isExamOfficer();
@@ -63,7 +98,7 @@ service cloud.firestore {
       allow write: if isExamOfficer();
     }
 
-    // Exams + live Sprint 2 attendance & invigilator chat subcollections.
+    // Exams with live attendance, manual seat plans, and invigilator chat subcollections.
     match /exams/{examId} {
       allow read: if signedIn();
       allow create, delete: if isExamOfficer();
@@ -74,6 +109,12 @@ service cloud.firestore {
                  .hasOnly(['no_of_attendees', 'checkedIn', 'updatedAt']));
 
       match /attendances/{matricId} {
+        allow read: if signedIn();
+        allow create, update, delete: if signedIn()
+          && isAssignedToExam(get(/databases/$(database)/documents/exams/$(examId)).data);
+      }
+
+      match /seat_plans/{matricId} {
         allow read: if signedIn();
         allow create, update, delete: if signedIn()
           && isAssignedToExam(get(/databases/$(database)/documents/exams/$(examId)).data);

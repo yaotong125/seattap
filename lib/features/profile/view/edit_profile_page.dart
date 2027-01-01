@@ -7,6 +7,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/common_widgets.dart';
 import '../../../core/widgets/form_widgets.dart';
+import '../../../core/widgets/skeleton_screens.dart';
 import '../viewmodel/edit_profile_viewmodel.dart';
 
 class EditProfilePage extends ConsumerStatefulWidget {
@@ -77,7 +78,10 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     final vm = ref.read(editProfileViewModelProvider.notifier);
     final user = state.user;
     if (user == null) {
-      return Scaffold(appBar: AppBar(title: const Text('Edit profile')));
+      return Scaffold(
+        appBar: AppBar(title: const Text('Edit Profile')),
+        body: const SafeArea(child: ReadableContent(child: EditProfileSkeleton())),
+      );
     }
     final dirty = vm.isDirty(displayName: _name.text, phone: _phone.text);
 
@@ -94,9 +98,10 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
         }
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Edit profile')),
+        appBar: AppBar(title: const Text('Edit Profile')),
         body: SafeArea(
-          child: Form(
+          child: ReadableContent(
+            child: Form(
             key: _formKey,
             onChanged: () => setState(() {}),
             child: ListView(
@@ -183,6 +188,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                 ),
               ],
             ),
+          ),
           ),
         ),
       ),

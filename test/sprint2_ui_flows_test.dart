@@ -22,9 +22,10 @@ import 'package:seattap/features/current_exam/view/chat_room_page.dart';
 import 'package:seattap/features/current_exam/view/contact_absentees_page.dart';
 import 'package:seattap/features/current_exam/view/current_exam_page.dart';
 import 'package:seattap/features/current_exam/view/scan_nfc_page.dart';
+import 'package:seattap/features/current_exam/view/ticket_info_page.dart';
 import 'package:seattap/features/current_exam/view/widgets/chat_media_viewer.dart';
 import 'package:seattap/features/current_exam/view/widgets/holographic_ticket.dart';
-import 'package:seattap/features/current_exam/view/widgets/radial_charts.dart';
+import 'package:seattap/core/widgets/radial_charts.dart';
 import 'package:seattap/features/current_exam/view/widgets/seat_map_renderer.dart';
 
 final Uint8List _kTinyPng = base64Decode(
@@ -169,13 +170,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('6 absent'), findsOneWidget);
+    expect(find.text('Absentees'), findsOneWidget);
+    expect(find.text('6 Absent'), findsNothing);
     expect(find.text('Nadia Azman'), findsOneWidget);
     expect(find.text('Jason Lim'), findsOneWidget);
 
     await tester.tap(find.text('Section 01').first);
     await tester.pumpAndSettle();
-    expect(find.text('1 absent'), findsOneWidget);
+    expect(find.text('1 Absent'), findsNothing);
     expect(find.text('Nadia Azman'), findsOneWidget);
     expect(find.text('Jason Lim'), findsNothing);
   });
@@ -199,10 +201,17 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Current'), findsOneWidget);
+      expect(find.byKey(const ValueKey('current-exam-ellipsis-menu')), findsOneWidget);
+      expect(find.text('Current'), findsNothing);
       expect(find.text('Ongoing'), findsNothing);
-      expect(find.text('Classroom'), findsOneWidget);
-      expect(find.text('WHITEBOARD · INVIGILATOR DESK'), findsOneWidget);
+      expect(find.byKey(const ValueKey('current-exam-search-field')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(InteractiveViewer),
+          matching: find.text('WHITEBOARD · INVIGILATOR DESK'),
+        ),
+        findsOneWidget,
+      );
 
       // FAB must have NO shadow box
       final fabInk = tester.widget<Ink>(
@@ -260,6 +269,73 @@ void main() {
   );
 
   testWidgets(
+    'TicketInfoPage single-tap pops in non-searchable Seat Location with highlighted seat box and closes via X or Close button',
+    (tester) async {
+      tester.view.physicalSize = const Size(430, 932);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final repo = InMemoryCurrentExamRepository.seededDemo(examId: 'exam-1');
+      final now = DateTime.now();
+      final ticket = TicketInfoArgs(
+        examId: 'exam-1',
+        courseCode: 'SECJ3033',
+        studentName: 'Aina Sofea',
+        matricId: '2210482',
+        section: '01',
+        seatCode: 'B2',
+        venueDisplay: 'N28A · Exam Hall A',
+        startTime: now.subtract(const Duration(minutes: 30)),
+        endTime: now.add(const Duration(hours: 2)),
+      );
+
+      await tester.pumpWidget(
+        _buildTestHarness(
+          home: TicketInfoPage(ticket: ticket),
+          repo: repo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Single-tap the holographic ticket -> pops in Seat Location dialog.
+      await tester.tap(find.byKey(const ValueKey('ticket-info-card')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('seat-location-dialog')), findsOneWidget);
+      expect(find.text('Seat Location'), findsOneWidget);
+      expect(find.text('Seat B2 · N28A · Exam Hall A'), findsOneWidget);
+      // Not searchable: no search icon or search field inside the Seat Location modal.
+      expect(find.byIcon(Icons.search_rounded), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      // Assigned seat B2 has the orange highlight box; other seats do not.
+      expect(find.byKey(const ValueKey('seat-highlight-B2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('seat-highlight-A1')), findsNothing);
+      expect(find.byKey(const ValueKey('seat-highlight-B3')), findsNothing);
+      // Read-only: tapping another seat does NOT open any selection/helper banner.
+      await tester.tap(find.byKey(const ValueKey('seat-B4')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Empty seat B4 selected'), findsNothing);
+
+      // Close using the Cross (X) icon -> pops out cleanly.
+      await tester.tap(find.byKey(const ValueKey('seat-location-close-icon')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('seat-location-dialog')), findsNothing);
+
+      // Re-open via single-tap and close using the alternative Close button.
+      await tester.tap(find.byKey(const ValueKey('ticket-info-card')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('seat-location-dialog')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('seat-location-close-btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('seat-location-dialog')), findsNothing);
+    },
+  );
+
+  testWidgets(
     'SeatMapRenderer displays lecture hall curved stage and multi-aisle layout for VenueType.lectureHall',
     (tester) async {
       const lectureVenue = Venue(
@@ -280,19 +356,23 @@ void main() {
               bySeat: const {},
               selectedSeats: const [],
               onSeatTap: (_) {},
-              preferWebView: false,
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Lecture Hall'), findsOneWidget);
-      expect(find.text('LECTERN · FRONT STAGE'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(InteractiveViewer),
+          matching: find.text('LECTERN · FRONT STAGE'),
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('seat-A1')), findsOneWidget);
       expect(find.byKey(const ValueKey('seat-H8')), findsOneWidget);
 
-      // Option A Smart Reveal Reset View button starts hidden at default fit view.
+      // Recenter button starts hidden at the default fit view.
       final resetFinder = find.byKey(const ValueKey('seatmap-reset-view-btn'));
       expect(resetFinder, findsOneWidget);
       final opacityBefore = tester.widget<AnimatedOpacity>(
@@ -340,7 +420,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Mode: Take Attendance'), findsOneWidget);
+      expect(find.text('Take Attendance'), findsOneWidget);
 
       await tester.tap(find.text('Enter Manually'));
       await tester.pumpAndSettle();
@@ -354,7 +434,7 @@ void main() {
 
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
-      expect(find.text('Mode: Take Attendance'), findsOneWidget);
+      expect(find.text('Take Attendance'), findsOneWidget);
 
       // 2. Stage 2 failure -> wrong section student shows Info Mismatched
       await tester.tap(find.text('Enter Manually'));
@@ -381,7 +461,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Mode: Check Out'), findsOneWidget);
+      expect(find.text('Check Out'), findsOneWidget);
 
       await tester.tap(find.text('Enter Manually'));
       await tester.pumpAndSettle();

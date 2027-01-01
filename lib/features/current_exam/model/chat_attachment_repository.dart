@@ -48,25 +48,23 @@ class FirebaseChatAttachmentRepository implements ChatAttachmentRepository {
     final safeName = sanitizeFileName(fileName);
     final safeMime = mimeType.trim().isEmpty ? 'application/octet-stream' : mimeType.trim();
 
-    if (!examId.startsWith('mock-')) {
-      try {
-        _storage.setMaxUploadRetryTime(const Duration(seconds: 4));
-        _storage.setMaxOperationRetryTime(const Duration(seconds: 4));
-        final stamp = DateTime.now().millisecondsSinceEpoch;
-        final ref = _storage.ref('chat_attachments/$examId/${stamp}_$safeName');
-        await ref
-            .putData(bytes, SettableMetadata(contentType: safeMime))
-            .timeout(const Duration(seconds: 6));
-        final url = await ref.getDownloadURL().timeout(const Duration(seconds: 4));
-        return UploadedChatAttachment(
-          downloadUrl: url,
-          fileName: safeName,
-          sizeBytes: bytes.length,
-          mimeType: safeMime,
-        );
-      } catch (_) {
-        // Fall through to compact data URI fallback if Storage isn't provisioned yet.
-      }
+    try {
+      _storage.setMaxUploadRetryTime(const Duration(seconds: 4));
+      _storage.setMaxOperationRetryTime(const Duration(seconds: 4));
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final ref = _storage.ref('chat_attachments/$examId/${stamp}_$safeName');
+      await ref
+          .putData(bytes, SettableMetadata(contentType: safeMime))
+          .timeout(const Duration(seconds: 6));
+      final url = await ref.getDownloadURL().timeout(const Duration(seconds: 4));
+      return UploadedChatAttachment(
+        downloadUrl: url,
+        fileName: safeName,
+        sizeBytes: bytes.length,
+        mimeType: safeMime,
+      );
+    } catch (_) {
+      // Fall through to compact data URI fallback if Storage isn't provisioned yet.
     }
 
     // Firestore document limit safety: cap inline fallback data URI at ~650 KB raw bytes.

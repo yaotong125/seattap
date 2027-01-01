@@ -1,13 +1,19 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/services/active_view_tracker.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../core/widgets/skeleton_screens.dart';
 import '../model/scan_outcome_data.dart';
+import '../model/seat_map_utils.dart';
 import '../model/sprint2_models.dart';
 import '../viewmodel/current_exam_viewmodel.dart';
+import 'allocate_seats_page.dart';
 import 'attendance_page.dart';
 import 'chat_room_page.dart';
 import 'scan_nfc_page.dart';
@@ -15,8 +21,13 @@ import 'scan_outcome_page.dart';
 import 'widgets/current_exam_modals.dart';
 import 'widgets/seat_map_renderer.dart';
 
-/// Live `Current Exam` management screen (cinema-chair seat map, smooth
-/// interactive bottom sheet, and flat Attendance / Scan / Chat bottom bar).
+enum _CurrentExamMenuAction {
+  allocateSeatsManually,
+  viewMapLegend,
+}
+
+/// Live exam management screen with seat map, action bottom sheet, and
+/// Attendance / Scan / Chat bottom bar.
 class CurrentExamPage extends ConsumerStatefulWidget {
   const CurrentExamPage({super.key, required this.examId});
 
@@ -27,13 +38,31 @@ class CurrentExamPage extends ConsumerStatefulWidget {
 }
 
 class _CurrentExamPageState extends ConsumerState<CurrentExamPage> {
-  final _searchCtrl = TextEditingController();
-  bool _showSearch = false;
+  final TextEditingController _searchCtrl = TextEditingController();
+  bool _wasLandscape = false;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _openAllocateSeats() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => AllocateSeatsPage(examId: widget.examId)),
+    );
+  }
+
+  void _openMapLegend(Venue? venue) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => MapLegendModalPage(
+          mode: MapLegendMode.currentExam,
+          venue: venue,
+        ),
+      ),
+    );
   }
 
   void _openAttendance() {
@@ -119,41 +148,122 @@ class _CurrentExamPageState extends ConsumerState<CurrentExamPage> {
     }
 
     final attendances = attendancesAsync.value ?? const <ExamAttendance>[];
+    final unreadChatCount = ref.watch(unreadChatCountProvider(widget.examId));
     final bySeat = <String, ExamAttendance>{
       for (final a in attendances) a.seatCode: a,
     };
     final sheetMode = vm.sheetModeFor(bySeat);
+    final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+    if (isLandscape && !_wasLandscape) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        FocusManager.instance.primaryFocus?.unfocus();
+      });
+    }
+    _wasLandscape = isLandscape;
     final navTotalHeight = _CurrentExamBottomNav.height + MediaQuery.paddingOf(context).bottom;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: session == null
-            ? const Text('Current Exam')
-            : TwoLineAppBarTitle(
-                title: session.titleLabel,
-                subtitle:
-                    '${session.hallDisplay} · ${attendances.length} / ${session.totalCapacity} checked in',
+    if (isLandscape) {
+      return Scaffold(
+        backgroundColor: AppColors.white,
+        body: SafeArea(
+          child: sessionAsync.when(
+            loading: () => const SeatMapPageSkeleton(isLandscape: true),
+            error: (_, _) => Center(
+              child: EmptyState(
+                icon: Icons.cloud_off_outlined,
+                title: 'Couldn\'t load exam session',
+                message: 'Check your connection and try again.',
+                actionLabel: 'Retry',
+                onAction: () => ref.invalidate(examSessionStreamProvider(widget.examId)),
               ),
-        actions: [
-          IconButton(
-            tooltip: _showSearch ? 'Close search' : 'Search seat or student',
-            icon: Icon(_showSearch ? Icons.close : Icons.search_rounded, size: 20),
-            onPressed: () {
-              setState(() => _showSearch = !_showSearch);
-              if (!_showSearch) {
-                _searchCtrl.clear();
-                vm.setSearchQuery('');
+            ),
+            data: (sessionData) {
+              if (sessionData == null) {
+                return const Center(
+                  child: EmptyState(
+                    icon: Icons.search_off_rounded,
+                    title: 'Exam not found',
+                    message: 'This exam session may have been removed.',
+                  ),
+                );
               }
+              return SeatMapRenderer(
+                key: const ValueKey('current-exam-landscape-map'),
+                examId: widget.examId,
+                venue: sessionData.venue,
+                bySeat: bySeat,
+                selectedSeats: const [],
+                searchQuery: '',
+                readOnly: true,
+                showEmptySeatMoveHint: false,
+                autoFocusSearchMatch: false,
+                onSeatTap: (_) {},
+              );
             },
           ),
-          const Padding(
-            padding: EdgeInsets.only(right: Gap.lg),
-            child: StatusBadge(label: 'Current', tone: BadgeTone.success),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: AppColors.white,
+      appBar: AppBar(
+        title: const Text('Current Exam'),
+        actions: [
+          PopupMenuButton<_CurrentExamMenuAction>(
+            key: const ValueKey('current-exam-ellipsis-menu'),
+            tooltip: 'More options',
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (action) {
+              switch (action) {
+                case _CurrentExamMenuAction.allocateSeatsManually:
+                  _openAllocateSeats();
+                case _CurrentExamMenuAction.viewMapLegend:
+                  _openMapLegend(session?.venue);
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: _CurrentExamMenuAction.allocateSeatsManually,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.grid_view_rounded, size: 19, color: AppColors.ink),
+                    SizedBox(width: Gap.sm),
+                    Flexible(
+                      child: Text(
+                        'Allocate Seats Manually',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: _CurrentExamMenuAction.viewMapLegend,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.map_outlined, size: 19, color: AppColors.ink),
+                    SizedBox(width: Gap.sm),
+                    Flexible(
+                      child: Text(
+                        'View Map Legend',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
       body: sessionAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const SeatMapPageSkeleton(
+          showSearchBar: true,
+          showBottomNav: true,
+        ),
         error: (_, _) => Center(
           child: EmptyState(
             icon: Icons.cloud_off_outlined,
@@ -176,51 +286,46 @@ class _CurrentExamPageState extends ConsumerState<CurrentExamPage> {
 
           return LayoutBuilder(
             builder: (context, constraints) {
-              final availableAboveNav =
-                  (constraints.maxHeight - navTotalHeight).clamp(220.0, constraints.maxHeight);
+              final availableAboveNav = math.max(0.0, constraints.maxHeight - navTotalHeight);
 
               return Stack(
                 children: [
-                  // 1. Main Seat Map Viewport (+ optional search bar)
                   Positioned.fill(
                     bottom: navTotalHeight,
                     child: Column(
                       children: [
-                        if (_showSearch)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.md, Gap.xl, 0),
-                            child: TextField(
-                              controller: _searchCtrl,
-                              autofocus: true,
-                              onChanged: vm.setSearchQuery,
-                              decoration: const InputDecoration(
-                                hintText: 'Find seat (e.g. B2), student name, or Matric ID…',
-                                prefixIcon: Icon(Icons.search_rounded, size: 18),
-                              ),
-                            ),
-                          ),
+                        _SeatSearchBar(
+                          controller: _searchCtrl,
+                          query: uiState.searchQuery,
+                          venue: sessionData.venue,
+                          bySeat: bySeat,
+                          onChanged: vm.setSearchQuery,
+                          onClear: () {
+                            _searchCtrl.clear();
+                            vm.clearSearch();
+                            FocusScope.of(context).unfocus();
+                          },
+                        ),
                         Expanded(
-                          child: SeatMapRenderer(
-                            examId: widget.examId,
-                            venue: sessionData.venue,
-                            bySeat: bySeat,
-                            selectedSeats: uiState.selectedSeats,
-                            searchQuery: uiState.searchQuery,
-                            onSeatTap: (code) {
-                              FocusScope.of(context).unfocus();
-                              vm.toggleSeat(code, bySeat);
-                            },
-                            onExternalSelectionChanged: (codes) {
-                              FocusScope.of(context).unfocus();
-                              vm.syncExternalSelection(codes, bySeat);
-                            },
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 18),
+                            child: SeatMapRenderer(
+                              examId: widget.examId,
+                              venue: sessionData.venue,
+                              bySeat: bySeat,
+                              selectedSeats: uiState.selectedSeats,
+                              searchQuery: uiState.searchQuery,
+                              onSeatTap: (code) {
+                                FocusScope.of(context).unfocus();
+                                vm.toggleSeat(code, bySeat);
+                              },
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
 
-                  // 2. Smooth Interactive Bottom Sheet above Bottom Nav
                   Positioned(
                     left: 0,
                     right: 0,
@@ -250,7 +355,6 @@ class _CurrentExamPageState extends ConsumerState<CurrentExamPage> {
                     ),
                   ),
 
-                  // 3. Bottom Navigation Bar (Attendance | Flat Scan FAB | Chat)
                   Positioned(
                     left: 0,
                     right: 0,
@@ -259,6 +363,7 @@ class _CurrentExamPageState extends ConsumerState<CurrentExamPage> {
                       onAttendanceTap: _openAttendance,
                       onScanTap: _openSelectAction,
                       onChatTap: _openChat,
+                      hasUnreadChat: unreadChatCount > 0,
                     ),
                   ),
                 ],
@@ -306,8 +411,8 @@ class _AnimatedSeatActionSheet extends StatefulWidget {
 
 class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
     with TickerProviderStateMixin {
-  static const double _compactHeight = 166.0;
-  static const double _swapHeight = 178.0;
+  static const double _compactHeight = 172.0;
+  static const double _swapHeight = 182.0;
 
   late final AnimationController _presenceCtrl = AnimationController(
     vsync: this,
@@ -351,20 +456,35 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
     }
 
     if (!_isDragging) {
+      final disableAnim = MediaQuery.disableAnimationsOf(context);
+      _presenceCtrl.duration = AppMotion.of(context, const Duration(milliseconds: 280));
+      _presenceCtrl.reverseDuration = AppMotion.of(context, const Duration(milliseconds: 220));
+      _expandCtrl.duration = AppMotion.of(context, const Duration(milliseconds: 300));
+      _expandCtrl.reverseDuration = AppMotion.of(context, const Duration(milliseconds: 260));
       if (widget.mode == SeatSheetMode.hidden) {
-        if (_presenceCtrl.value > 0) {
-          _presenceCtrl.animateTo(0.0, curve: Curves.easeInCubic);
-        }
-        if (_expandCtrl.value > 0) {
-          _expandCtrl.animateTo(0.0, curve: Curves.easeOutCubic);
+        if (disableAnim) {
+          _presenceCtrl.value = 0.0;
+          _expandCtrl.value = 0.0;
+        } else {
+          if (_presenceCtrl.value > 0) {
+            _presenceCtrl.animateTo(0.0, curve: Curves.easeInCubic);
+          }
+          if (_expandCtrl.value > 0) {
+            _expandCtrl.animateTo(0.0, curve: Curves.easeOutCubic);
+          }
         }
       } else {
-        if (_presenceCtrl.value < 1.0) {
-          _presenceCtrl.animateTo(1.0, curve: Curves.easeOutCubic);
-        }
         final targetExpand = widget.mode == SeatSheetMode.singleFull ? 1.0 : 0.0;
-        if ((_expandCtrl.value - targetExpand).abs() > 0.001) {
-          _expandCtrl.animateTo(targetExpand, curve: Curves.easeOutCubic);
+        if (disableAnim) {
+          _presenceCtrl.value = 1.0;
+          _expandCtrl.value = targetExpand;
+        } else {
+          if (_presenceCtrl.value < 1.0) {
+            _presenceCtrl.animateTo(1.0, curve: Curves.easeOutCubic);
+          }
+          if ((_expandCtrl.value - targetExpand).abs() > 0.001) {
+            _expandCtrl.animateTo(targetExpand, curve: Curves.easeOutCubic);
+          }
         }
       }
     }
@@ -378,9 +498,9 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
   }
 
   double get _baseHeight =>
-      _lastVisibleMode == SeatSheetMode.swapPair ? _swapHeight : _compactHeight;
+      math.min(_lastVisibleMode == SeatSheetMode.swapPair ? _swapHeight : _compactHeight, widget.maxHeight);
 
-  double get _expandSpan => (widget.maxHeight - _compactHeight).clamp(80.0, double.infinity);
+  double get _expandSpan => math.max(1.0, widget.maxHeight - _baseHeight);
 
   void _handleVerticalDragStart(DragStartDetails _) {
     _isDragging = true;
@@ -458,8 +578,8 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
         final presence = _presenceCtrl.value;
         final expand = activeMode == SeatSheetMode.swapPair ? 0.0 : _expandCtrl.value;
         final currentHeight = activeMode == SeatSheetMode.swapPair
-            ? _swapHeight
-            : (_compactHeight + (_expandSpan * expand)).clamp(_compactHeight, widget.maxHeight);
+            ? math.min(_swapHeight, widget.maxHeight)
+            : (_baseHeight + (_expandSpan * expand)).clamp(0.0, widget.maxHeight);
         final translateY = (1.0 - presence) * (currentHeight + 16.0);
         final topRadius = Radii.sheet + (4.0 * expand);
 
@@ -476,13 +596,7 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
                     color: AppColors.white,
                     borderRadius: BorderRadius.vertical(top: Radius.circular(topRadius)),
                     border: const Border(top: BorderSide(color: AppColors.divider)),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x0D000000),
-                        blurRadius: 12,
-                        offset: Offset(0, -2),
-                      ),
-                    ],
+                    boxShadow: Shadows.level3,
                   ),
                   child: SizedBox(
                     height: currentHeight,
@@ -503,7 +617,7 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
                         ),
                         Expanded(
                           child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 180),
+                            duration: AppMotion.of(context, const Duration(milliseconds: 180)),
                             switchInCurve: Curves.easeOut,
                             switchOutCurve: Curves.easeIn,
                             child: _buildSheetBody(
@@ -514,6 +628,11 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
                               bySeat: bySeat,
                             ),
                           ),
+                        ),
+                        _buildPinnedFooter(
+                          activeMode: activeMode,
+                          seats: seats,
+                          bySeat: bySeat,
                         ),
                       ],
                     ),
@@ -536,7 +655,7 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
         onTap: _handleTapHandle,
         child: SizedBox(
           width: double.infinity,
-          height: 28,
+          height: 36,
           child: Center(
             child: Container(
               width: 36,
@@ -583,6 +702,46 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
     );
   }
 
+  Widget _buildPinnedFooter({
+    required SeatSheetMode activeMode,
+    required List<String> seats,
+    required Map<String, ExamAttendance> bySeat,
+  }) {
+    if (activeMode == SeatSheetMode.swapPair && seats.length == 2) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+        child: SizedBox(
+          width: double.infinity,
+          height: 48,
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(48),
+              maximumSize: const Size.fromHeight(48),
+            ),
+            onPressed: widget.isBusy ? null : widget.onSwap,
+            icon: const Icon(Icons.swap_vert_rounded, size: 18),
+            label: const Text('Swap'),
+          ),
+        ),
+      );
+    }
+
+    if (seats.isEmpty || !bySeat.containsKey(seats.first)) {
+      return const SizedBox.shrink();
+    }
+
+    return Padding(
+      key: const ValueKey('sheet-fixed-action-footer'),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+      child: _VerifyRemoveButtonRow(
+        isBusy: widget.isBusy,
+        onVerify: widget.onVerify,
+        onRemove: widget.onRemove,
+        height: 48,
+      ),
+    );
+  }
+
   Widget _buildSingleCompact(
     BuildContext context, {
     required String seatCode,
@@ -596,48 +755,41 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
       onVerticalDragUpdate: _handleVerticalDragUpdate,
       onVerticalDragEnd: _handleVerticalDragEnd,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                UserAvatar(name: occ.studentName, size: 40),
-                const SizedBox(width: Gap.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        occ.studentName,
-                        style: t.titleMedium,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        CurrentExamViewModel.formatCheckInMeta(occ),
-                        style: t.bodySmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Row(
+            children: [
+              UserAvatar(name: occ.studentName, size: 40),
+              const SizedBox(width: Gap.md),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      occ.studentName,
+                      style: t.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      CurrentExamViewModel.formatCheckInMeta(occ),
+                      style: t.bodySmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
-                const SizedBox(width: Gap.sm),
-                StatusBadge(
-                  label: 'Seat $seatCode',
-                  tone: occ.isCheckedOut ? BadgeTone.success : BadgeTone.info,
-                ),
-              ],
-            ),
-            _VerifyRemoveButtonRow(
-              isBusy: widget.isBusy,
-              onVerify: widget.onVerify,
-              onRemove: widget.onRemove,
-              height: 44,
-            ),
-          ],
+              ),
+              const SizedBox(width: Gap.sm),
+              StatusBadge(
+                label: 'Seat $seatCode',
+                tone: occ.isCheckedOut ? BadgeTone.success : BadgeTone.info,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -659,73 +811,58 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
     ];
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Gap.xl, 4, Gap.xl, 20),
-      child: Column(
+      padding: const EdgeInsets.fromLTRB(Gap.xl, 4, Gap.xl, 4),
+      child: ListView(
+        padding: const EdgeInsets.symmetric(vertical: Gap.sm),
         children: [
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(vertical: Gap.sm),
-              children: [
-                Center(child: UserAvatar(name: occ.studentName, size: 68)),
-                const SizedBox(height: Gap.sm),
-                Text(
-                  occ.studentName,
-                  textAlign: TextAlign.center,
-                  style: t.headlineSmall?.copyWith(fontSize: 22),
-                ),
-                const SizedBox(height: Gap.sm),
-                Center(
-                  child: StatusBadge(
-                    label: occ.isCheckedOut
-                        ? 'Checked Out · Seat $seatCode'
-                        : 'Checked In · Seat $seatCode',
-                    tone: BadgeTone.success,
-                  ),
-                ),
-                const SizedBox(height: Gap.lg),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceMuted,
-                    borderRadius: BorderRadius.circular(Radii.card),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: 4),
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < rows.length; i++) ...[
-                          if (i > 0) const Divider(),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(rows[i].$1,
-                                    style: t.bodyMedium?.copyWith(color: AppColors.gray)),
-                                const SizedBox(width: Gap.md),
-                                Flexible(
-                                  child: Text(
-                                    rows[i].$2,
-                                    textAlign: TextAlign.end,
-                                    style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
-                                  ),
-                                ),
-                              ],
+          Center(child: UserAvatar(name: occ.studentName, size: 68)),
+          const SizedBox(height: Gap.sm),
+          Text(
+            occ.studentName,
+            textAlign: TextAlign.center,
+            style: t.headlineSmall?.copyWith(fontSize: 22),
+          ),
+          const SizedBox(height: Gap.sm),
+          Center(
+            child: StatusBadge(
+              label: occ.isCheckedOut ? 'Checked Out' : 'Checked In',
+              tone: BadgeTone.success,
+            ),
+          ),
+          const SizedBox(height: Gap.lg),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppColors.surfaceMuted,
+              borderRadius: BorderRadius.circular(Radii.card),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: 4),
+              child: Column(
+                children: [
+                  for (var i = 0; i < rows.length; i++) ...[
+                    if (i > 0) const Divider(),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(rows[i].$1,
+                              style: t.bodyMedium?.copyWith(color: AppColors.gray)),
+                          const SizedBox(width: Gap.md),
+                          Flexible(
+                            child: Text(
+                              rows[i].$2,
+                              textAlign: TextAlign.end,
+                              style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
                             ),
                           ),
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-              ],
+                  ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: Gap.md),
-          _VerifyRemoveButtonRow(
-            isBusy: widget.isBusy,
-            onVerify: widget.onVerify,
-            onRemove: widget.onRemove,
-            height: 46,
           ),
         ],
       ),
@@ -748,28 +885,19 @@ class _AnimatedSeatActionSheetState extends State<_AnimatedSeatActionSheet>
       onVerticalDragUpdate: _handleVerticalDragUpdate,
       onVerticalDragEnd: _handleVerticalDragEnd,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(child: _SwapSeatPill(seatCode: seatA, occupant: occA)),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 10),
-                  child: Icon(Icons.swap_horiz_rounded, color: AppColors.gray, size: 22),
-                ),
-                Expanded(child: _SwapSeatPill(seatCode: seatB, occupant: occB)),
-              ],
-            ),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
-              onPressed: widget.isBusy ? null : widget.onSwap,
-              icon: const Icon(Icons.swap_vert_rounded, size: 18),
-              label: const Text('Swap'),
-            ),
-          ],
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+        child: Align(
+          alignment: Alignment.center,
+          child: Row(
+            children: [
+              Expanded(child: _SwapSeatPill(seatCode: seatA, occupant: occA)),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 10),
+                child: Icon(Icons.swap_horiz_rounded, color: AppColors.gray, size: 22),
+              ),
+              Expanded(child: _SwapSeatPill(seatCode: seatB, occupant: occB)),
+            ],
+          ),
         ),
       ),
     );
@@ -833,30 +961,94 @@ class _VerifyRemoveButtonRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: Size.fromHeight(height)),
-            onPressed: isBusy ? null : onVerify,
-            icon: const Icon(Icons.verified_user_outlined, size: 18),
-            label: const Text('Verify'),
-          ),
-        ),
-        const SizedBox(width: Gap.md),
-        Expanded(
-          child: OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.error,
-              side: const BorderSide(color: AppColors.error),
-              minimumSize: Size.fromHeight(height),
+    return SizedBox(
+      height: height,
+      child: Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              key: const ValueKey('sheet-verify-btn'),
+              style: FilledButton.styleFrom(
+                minimumSize: Size.fromHeight(height),
+                maximumSize: Size.fromHeight(height),
+              ),
+              onPressed: isBusy ? null : onVerify,
+              icon: const Icon(Icons.verified_user_outlined, size: 18),
+              label: const Text('Verify'),
             ),
-            onPressed: isBusy ? null : onRemove,
-            icon: const Icon(Icons.delete_outline_rounded, size: 18),
-            label: const Text('Remove'),
           ),
-        ),
-      ],
+          const SizedBox(width: Gap.md),
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const ValueKey('sheet-remove-btn'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.error,
+                side: const BorderSide(color: AppColors.error),
+                minimumSize: Size.fromHeight(height),
+                maximumSize: Size.fromHeight(height),
+              ),
+              onPressed: isBusy ? null : onRemove,
+              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+              label: const Text('Remove'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SeatSearchBar extends StatelessWidget {
+  const _SeatSearchBar({
+    required this.controller,
+    required this.query,
+    required this.venue,
+    required this.bySeat,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  final TextEditingController controller;
+  final String query;
+  final Venue venue;
+  final Map<String, ExamAttendance> bySeat;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+
+  int _countMatches() {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return 0;
+    var count = 0;
+    for (final code in venue.generateSeatCodes()) {
+      if (SeatSearchMatcher.matchesQuery(
+        rawQuery: trimmed,
+        seatCode: code,
+        occupant: bySeat[code],
+      )) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasQuery = query.trim().isNotEmpty;
+    final matches = hasQuery ? _countMatches() : 0;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.md, Gap.xl, 0),
+      child: AppSearchBar(
+        fieldKey: const ValueKey('current-exam-search-field'),
+        clearButtonKey: const ValueKey('current-exam-search-clear'),
+        controller: controller,
+        query: query,
+        hintText: 'Search seat, name, or Matric ID',
+        showMatchCount: true,
+        matchCount: matches,
+        onChanged: onChanged,
+        onClear: onClear,
+      ),
     );
   }
 }
@@ -866,6 +1058,7 @@ class _CurrentExamBottomNav extends StatelessWidget {
     required this.onAttendanceTap,
     required this.onScanTap,
     required this.onChatTap,
+    this.hasUnreadChat = false,
   });
 
   static const double height = 74;
@@ -873,6 +1066,7 @@ class _CurrentExamBottomNav extends StatelessWidget {
   final VoidCallback onAttendanceTap;
   final VoidCallback onScanTap;
   final VoidCallback onChatTap;
+  final bool hasUnreadChat;
 
   @override
   Widget build(BuildContext context) {
@@ -902,6 +1096,9 @@ class _CurrentExamBottomNav extends StatelessWidget {
                 _BottomNavButton(
                   icon: Icons.chat_bubble_outline_rounded,
                   label: 'Chat',
+                  showBadge: hasUnreadChat,
+                  semanticLabel: hasUnreadChat ? 'Chat, unread messages' : 'Chat',
+                  badgeKey: const ValueKey('chat-unread-badge'),
                   onTap: onChatTap,
                 ),
               ],
@@ -958,32 +1155,62 @@ class _BottomNavButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.showBadge = false,
+    this.badgeKey,
+    this.semanticLabel,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final bool showBadge;
+  final Key? badgeKey;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(Radii.button),
-      onTap: onTap,
-      child: SizedBox(
-        width: 112,
-        height: 60,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 22, color: AppColors.gray),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, height: 1.2, color: AppColors.gray),
-            ),
-          ],
+    return Semantics(
+      button: true,
+      label: semanticLabel ?? label,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(Radii.button),
+        onTap: onTap,
+        child: SizedBox(
+          width: 112,
+          height: 60,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(icon, size: 22, color: AppColors.gray),
+                  if (showBadge)
+                    Positioned(
+                      top: -2,
+                      right: -4,
+                      child: Container(
+                        key: badgeKey,
+                        width: 9,
+                        height: 9,
+                        decoration: BoxDecoration(
+                          color: AppColors.action,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: AppColors.white, width: 1.5),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, height: 1.2, color: AppColors.gray),
+              ),
+            ],
+          ),
         ),
       ),
     );

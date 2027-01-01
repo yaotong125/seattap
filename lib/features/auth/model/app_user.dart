@@ -1,3 +1,5 @@
+import '../../../core/utils/formatters.dart';
+
 enum UserRole {
   invigilator,
   examOfficer;
@@ -38,7 +40,7 @@ class AppUser {
   /// False when the account only has the Google provider linked.
   final bool hasPassword;
 
-  String get firstName => displayName.trim().split(RegExp(r'\s+')).first;
+  String get firstName => Fmt.firstName(displayName);
 
   /// Returns null when the profile is missing a valid role (treated as unregistered).
   static AppUser? fromMap(

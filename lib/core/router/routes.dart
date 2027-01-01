@@ -24,6 +24,7 @@ abstract final class Routes {
   static const passwordUpdated = '/settings/password-updated';
 
   static String exam(String id) => '/exam/$id';
+  static String allocateSeats(String id) => '/exam/$id/allocate-seats';
   static String currentExam(String id) => '/current-exam/$id';
   static String ongoingExam(String id) => currentExam(id);
   static String examAttendance(String id) => '/current-exam/$id/attendance';

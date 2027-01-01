@@ -5,15 +5,17 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/status_view.dart';
 import '../model/scan_outcome_data.dart';
 
-/// Renders all Row 4 & Row 5 outcome screens using the shared [StatusView] layout.
+/// Status outcome screen for scan, swap, remove, and manual seat actions.
 class ScanOutcomePage extends StatelessWidget {
   const ScanOutcomePage({
     super.key,
     required this.args,
+    this.primaryLabel = 'Close',
     this.onDismiss,
   });
 
   final ScanOutcomeArgs args;
+  final String primaryLabel;
   final VoidCallback? onDismiss;
 
   IconData get _icon => switch (args.iconKind) {
@@ -42,7 +44,7 @@ class ScanOutcomePage extends StatelessWidget {
       icon: _icon,
       title: args.title,
       message: args.message,
-      primaryLabel: 'Close',
+      primaryLabel: primaryLabel,
       onPrimary: () => _close(context),
       onClose: () => _close(context),
       details: args.detailRows.isEmpty

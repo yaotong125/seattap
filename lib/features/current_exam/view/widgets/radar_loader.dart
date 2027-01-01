@@ -4,8 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_colors.dart';
 
-/// Animated Uiverse Radar Loader (`mrhyddenn/giant-lion-34`, MIT License)
-/// rendered on the 3 mode-specific `Scan NFC` screens.
+/// Radar sweep loader adapted from `mrhyddenn/giant-lion-34` (MIT).
+/// Static rings and axes stay in a separate painter layer so only the sweep
+/// repaints per frame. Phase starts at 0.0 (visually at 45°) to avoid a jump.
 class RadarLoader extends StatefulWidget {
   const RadarLoader({super.key, this.size = 180, this.animate});
 
@@ -30,27 +31,30 @@ class _RadarLoaderState extends State<RadarLoader>
   bool get _shouldAnimate {
     if (widget.animate != null) return widget.animate!;
     final bindingName = WidgetsBinding.instance.runtimeType.toString();
-    return !bindingName.contains('Test');
+    return !bindingName.contains('Test') && !MediaQuery.disableAnimationsOf(context);
+  }
+
+  void _syncAnimation() {
+    if (_shouldAnimate) {
+      if (!_controller.isAnimating) {
+        // Start from current value (0.0 on first mount) so there is zero jump.
+        _controller.repeat();
+      }
+    } else if (_controller.isAnimating) {
+      _controller.stop();
+    }
   }
 
   @override
-  void initState() {
-    super.initState();
-    if (_shouldAnimate) {
-      _controller.repeat();
-    } else {
-      _controller.value = 0.125; // 45° static pose matching prototype preview
-    }
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation();
   }
 
   @override
   void didUpdateWidget(covariant RadarLoader oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_shouldAnimate && !_controller.isAnimating) {
-      _controller.repeat();
-    } else if (!_shouldAnimate && _controller.isAnimating) {
-      _controller.stop();
-    }
+    _syncAnimation();
   }
 
   @override
@@ -71,13 +75,21 @@ class _RadarLoaderState extends State<RadarLoader>
             color: AppColors.ink,
             border: Border.all(color: AppColors.divider, width: 2),
           ),
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (context, _) {
-              return CustomPaint(
-                painter: _RadarPainter(progress: _controller.value),
-              );
-            },
+          child: ClipOval(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const CustomPaint(painter: _RadarBackdropPainter()),
+                AnimatedBuilder(
+                  animation: _controller,
+                  builder: (context, _) {
+                    return CustomPaint(
+                      painter: _RadarSweepPainter(progress: _controller.value),
+                    );
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -85,14 +97,9 @@ class _RadarLoaderState extends State<RadarLoader>
   }
 }
 
-class _RadarPainter extends CustomPainter {
-  const _RadarPainter({required this.progress});
-
-  final double progress;
-
-  static const _seagreen = Color(0xFF2E8B57);
-  static const _emitterGreen = Color(0xFF3FD07D);
-  static const _ringColor = Color(0xFF4A5058);
+/// Static radar background cached independently from the sweep animation.
+class _RadarBackdropPainter extends CustomPainter {
+  const _RadarBackdropPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -100,24 +107,18 @@ class _RadarPainter extends CustomPainter {
     final radius = math.min(size.width, size.height) / 2;
     final bounds = Rect.fromCircle(center: center, radius: radius);
 
-    canvas.save();
-    canvas.clipPath(Path()..addOval(bounds));
-
-    // 1. Subtle dark radial vignette
     final vignettePaint = Paint()
       ..shader = RadialGradient(
         colors: [
-          _seagreen.withValues(alpha: 0.24),
-          const Color(0xFF0A0D10).withValues(alpha: 0.82),
+          AppColors.radarGreen.withValues(alpha: 0.24),
+          AppColors.radarVignette.withValues(alpha: 0.82),
         ],
       ).createShader(bounds);
     canvas.drawCircle(center, radius, vignettePaint);
 
-    // 2. Dashed outer & inner radar rings
     _drawDashedCircle(canvas, center, radius * (70 / 90), dash: 4, gap: 4);
     _drawDashedCircle(canvas, center, radius * (30 / 90), dash: 3, gap: 3);
 
-    // 3. Crosshair axes
     final axisPaint = Paint()
       ..color = AppColors.white.withValues(alpha: 0.08)
       ..strokeWidth = 1;
@@ -132,43 +133,11 @@ class _RadarPainter extends CustomPainter {
       axisPaint,
     );
 
-    // 4. Rotating seagreen angular sweep
-    final leadingAngle = -math.pi / 2 + (progress * 2 * math.pi);
-    final sweepPaint = Paint()
-      ..shader = SweepGradient(
-        colors: [
-          _seagreen.withValues(alpha: 0.0),
-          _seagreen.withValues(alpha: 0.0),
-          _seagreen.withValues(alpha: 0.36),
-          _seagreen.withValues(alpha: 0.85),
-        ],
-        stops: const [0.0, 0.68, 0.88, 1.0],
-        transform: GradientRotation(leadingAngle),
-      ).createShader(bounds);
-    canvas.drawCircle(center, radius, sweepPaint);
-
-    // 5. Dashed white radar sweep needle along the leading edge
-    final tip = Offset(
-      center.dx + radius * math.cos(leadingAngle),
-      center.dy + radius * math.sin(leadingAngle),
-    );
-    _drawDashedLine(canvas, center, tip, dash: 4, gap: 3);
-
-    canvas.restore();
-
-    // 6. Outer border stroke
     final borderPaint = Paint()
-      ..color = const Color(0xFF333333)
+      ..color = AppColors.radarBorder
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2;
     canvas.drawCircle(center, radius, borderPaint);
-
-    // 7. Glowing center emitter dot
-    final glowPaint = Paint()
-      ..color = _emitterGreen.withValues(alpha: 0.45)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
-    canvas.drawCircle(center, 7, glowPaint);
-    canvas.drawCircle(center, 5, Paint()..color = _emitterGreen);
   }
 
   void _drawDashedCircle(
@@ -180,7 +149,7 @@ class _RadarPainter extends CustomPainter {
   }) {
     if (r <= 0) return;
     final paint = Paint()
-      ..color = _ringColor
+      ..color = AppColors.radarRing
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
     final circumference = 2 * math.pi * r;
@@ -191,6 +160,53 @@ class _RadarPainter extends CustomPainter {
     for (var i = 0; i < count; i++) {
       canvas.drawArc(rect, i * stepAngle, dashAngle, false, paint);
     }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Animated sweep gradient, leading dashed needle, and glowing emitter dot.
+class _RadarSweepPainter extends CustomPainter {
+  const _RadarSweepPainter({required this.progress});
+
+  final double progress;
+
+  // Starts visually at the 45° pose when controller value is 0.0.
+  static const double _baseAngle = -math.pi / 4;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = math.min(size.width, size.height) / 2;
+    final bounds = Rect.fromCircle(center: center, radius: radius);
+
+    final leadingAngle = _baseAngle + (progress * 2 * math.pi);
+
+    final sweepPaint = Paint()
+      ..shader = SweepGradient(
+        colors: [
+          AppColors.radarGreen.withValues(alpha: 0.0),
+          AppColors.radarGreen.withValues(alpha: 0.0),
+          AppColors.radarGreen.withValues(alpha: 0.36),
+          AppColors.radarGreen.withValues(alpha: 0.85),
+        ],
+        stops: const [0.0, 0.68, 0.88, 1.0],
+        transform: GradientRotation(leadingAngle),
+      ).createShader(bounds);
+    canvas.drawCircle(center, radius, sweepPaint);
+
+    final tip = Offset(
+      center.dx + radius * math.cos(leadingAngle),
+      center.dy + radius * math.sin(leadingAngle),
+    );
+    _drawDashedLine(canvas, center, tip, dash: 4, gap: 3);
+
+    final glowPaint = Paint()
+      ..color = AppColors.radarEmitter.withValues(alpha: 0.45)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
+    canvas.drawCircle(center, 7, glowPaint);
+    canvas.drawCircle(center, 5, Paint()..color = AppColors.radarEmitter);
   }
 
   void _drawDashedLine(
@@ -216,6 +232,6 @@ class _RadarPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _RadarPainter oldDelegate) =>
+  bool shouldRepaint(covariant _RadarSweepPainter oldDelegate) =>
       oldDelegate.progress != progress;
 }

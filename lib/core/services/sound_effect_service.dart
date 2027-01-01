@@ -5,9 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/core_providers.dart';
 
 enum SoundCue {
-  success('audios/scan_success.wav', 0.75),
-  error('audios/scan_error.wav', 1.0),
-  info('audios/scan_info.wav', 1.0);
+  success('audios/scan_success.wav', unifiedVolume),
+  error('audios/scan_error.wav', unifiedVolume),
+  info('audios/scan_info.wav', unifiedVolume),
+  notification('audios/notification.wav', unifiedVolume),
+  chatSend('audios/chat_send.wav', unifiedVolume),
+  chatReceive('audios/chat_receive.wav', unifiedVolume);
+
+  /// Single consistent playback volume across all normalized cues.
+  static const double unifiedVolume = 0.85;
 
   const SoundCue(this.assetPath, this.defaultVolume);
   final String assetPath;
@@ -50,9 +56,28 @@ class AudioPlayersSoundEffectService implements SoundEffectService {
   AudioPlayersSoundEffectService([this._player]);
 
   AudioPlayer? _player;
+  bool _contextConfigured = false;
 
-  AudioPlayer _ensurePlayer() {
-    return _player ??= AudioPlayer()..setReleaseMode(ReleaseMode.stop);
+  static final AudioContext _cueAudioContext = AudioContext(
+    android: const AudioContextAndroid(
+      contentType: AndroidContentType.sonification,
+      usageType: AndroidUsageType.notificationEvent,
+      audioFocus: AndroidAudioFocus.none,
+    ),
+    iOS: AudioContextIOS(
+      category: AVAudioSessionCategory.ambient,
+      options: const {AVAudioSessionOptions.mixWithOthers},
+    ),
+  );
+
+  Future<AudioPlayer> _ensurePlayer() async {
+    final player = _player ??= AudioPlayer();
+    if (!_contextConfigured) {
+      _contextConfigured = true;
+      await player.setReleaseMode(ReleaseMode.stop);
+      await player.setAudioContext(_cueAudioContext);
+    }
+    return player;
   }
 
   @override
@@ -60,7 +85,7 @@ class AudioPlayersSoundEffectService implements SoundEffectService {
     _triggerHaptic(cue);
     if (!enabled) return;
     try {
-      final player = _ensurePlayer();
+      final player = await _ensurePlayer();
       await player.stop();
       await player.play(AssetSource(cue.assetPath), volume: cue.defaultVolume);
     } catch (_) {
@@ -77,6 +102,12 @@ class AudioPlayersSoundEffectService implements SoundEffectService {
           HapticFeedback.heavyImpact();
         case SoundCue.info:
           HapticFeedback.selectionClick();
+        case SoundCue.notification:
+          HapticFeedback.lightImpact();
+        case SoundCue.chatSend:
+          HapticFeedback.selectionClick();
+        case SoundCue.chatReceive:
+          HapticFeedback.lightImpact();
       }
     } catch (_) {}
   }

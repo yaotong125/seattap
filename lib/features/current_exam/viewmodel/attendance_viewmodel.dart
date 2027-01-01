@@ -58,6 +58,73 @@ class AttendanceOverviewData {
   int get overallPercentage => (overallRatio * 100).round();
 }
 
+class AttendanceCountsSummary {
+  const AttendanceCountsSummary({
+    required this.session,
+    required this.overallPresent,
+    required this.overallEnrolled,
+    required this.sections,
+  });
+
+  final ExamSessionInfo session;
+  final int overallPresent;
+  final int overallEnrolled;
+  final List<SectionAttendanceSummary> sections;
+
+  int get overallTotal => overallEnrolled;
+  int get overallAbsent => (overallEnrolled - overallPresent).clamp(0, overallEnrolled);
+  double get overallRatio =>
+      overallEnrolled <= 0 ? 0 : (overallPresent / overallEnrolled).clamp(0.0, 1.0);
+  int get overallPercentage => (overallRatio * 100).round();
+}
+
+/// Lightweight provider powered by server-side Firestore `count()` AggregateQueries
+/// so [AttendancePage] renders live metrics without downloading full student rosters.
+final attendanceCountsSummaryProvider =
+    FutureProvider.autoDispose.family<AttendanceCountsSummary?, String>((ref, examId) async {
+  final session = await ref.watch(examSessionStreamProvider(examId).future);
+  if (session == null) return null;
+  // Re-run aggregation counts whenever live attendances change.
+  ref.watch(examAttendancesStreamProvider(examId));
+
+  final counts =
+      await ref.watch(currentExamRepositoryProvider).fetchAttendanceAggregations(session);
+
+  final sectionCodes = <String>{
+    for (final s in session.sections)
+      if (normalizeSectionCode(s).isNotEmpty) normalizeSectionCode(s),
+    ...counts.enrolledBySection.keys,
+    ...counts.presentBySection.keys,
+  }.toList()
+    ..sort();
+
+  final sections = <SectionAttendanceSummary>[
+    for (final secCode in sectionCodes)
+      SectionAttendanceSummary(
+        sectionCode: secCode,
+        sectionLabel: formatSectionLabel(secCode),
+        present: counts.presentBySection[secCode] ?? 0,
+        total: (counts.enrolledBySection[secCode] ?? 0) > 0
+            ? counts.enrolledBySection[secCode]!
+            : (counts.presentBySection[secCode] ?? 0),
+        absentees: const [],
+      ),
+  ];
+
+  final overallTotal = counts.overallEnrolled > 0
+      ? counts.overallEnrolled
+      : (session.totalCapacity > counts.overallPresent
+          ? session.totalCapacity
+          : counts.overallPresent);
+
+  return AttendanceCountsSummary(
+    session: session,
+    overallPresent: counts.overallPresent,
+    overallEnrolled: overallTotal,
+    sections: sections,
+  );
+});
+
 final enrolledRosterProvider =
     FutureProvider.autoDispose.family<List<EnrolledStudentEntry>, String>((ref, examId) async {
   final session = await ref.watch(examSessionStreamProvider(examId).future);
@@ -65,6 +132,9 @@ final enrolledRosterProvider =
   return ref.watch(currentExamRepositoryProvider).fetchEnrolledRoster(session);
 });
 
+/// Retained client-side join used by [ContactAbsenteesPage] because Firestore
+/// aggregation queries cannot execute a cross-collection anti-join (`NOT IN`)
+/// returning absentee student names and phone numbers.
 final attendanceOverviewProvider =
     Provider.autoDispose.family<AsyncValue<AttendanceOverviewData?>, String>((ref, examId) {
   final sessionAsync = ref.watch(examSessionStreamProvider(examId));

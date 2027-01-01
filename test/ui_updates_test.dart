@@ -66,8 +66,15 @@ void main() {
   });
 
   testWidgets(
-    'OngoingExamDetailsPage delegates to live CurrentExamPage with seat map & Current badge',
+    'OngoingExamDetailsPage delegates to live CurrentExamPage with ellipsis menu & seat map',
     (tester) async {
+      tester.view.physicalSize = const Size(430, 932);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
       final demoRepo = InMemoryCurrentExamRepository.seededDemo();
       await tester.pumpWidget(
         _wrap(
@@ -76,7 +83,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Current'), findsOneWidget);
+      expect(find.byKey(const ValueKey('current-exam-ellipsis-menu')), findsOneWidget);
+      expect(find.text('Current'), findsNothing);
       expect(find.text('Ongoing'), findsNothing);
       expect(find.byType(SeatMapRenderer), findsOneWidget);
       expect(find.text('Attendance'), findsOneWidget);
@@ -106,7 +114,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Exam details'), findsOneWidget);
+      expect(find.text('Exam Details'), findsOneWidget);
       expect(find.text('Current'), findsOneWidget);
       expect(find.text('Ongoing'), findsNothing);
       expect(find.text('Mobile Application Programming'), findsOneWidget);
@@ -155,7 +163,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Current exam'), findsOneWidget);
-      expect(find.text('Current'), findsOneWidget);
+      expect(find.text('Current'), findsNothing);
       expect(find.text('Ongoing exam'), findsNothing);
       expect(find.text('Ongoing'), findsNothing);
 
@@ -174,7 +182,7 @@ void main() {
     },
   );
 
-  testWidgets('ExamDetailsPage displays total unique invigilator count for that day',
+  testWidgets('ExamDetailsPage displays assigned invigilator count for that exam',
       (tester) async {
     final start = DateTime(2026, 11, 23, 9, 0);
     final end = DateTime(2026, 11, 23, 12, 0);
@@ -212,6 +220,6 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Invigilators'), findsOneWidget);
-    expect(find.text('3'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
   });
 }

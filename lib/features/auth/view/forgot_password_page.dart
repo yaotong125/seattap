@@ -3,9 +3,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/router/routes.dart';
-import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/validators.dart';
+import '../../../core/widgets/common_widgets.dart';
 import '../../../core/widgets/form_widgets.dart';
 import '../viewmodel/forgot_password_viewmodel.dart';
 
@@ -47,17 +47,13 @@ class _ForgotPasswordPageState extends ConsumerState<ForgotPasswordPage> {
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, Gap.xl),
-          child: Form(
+          child: ReadableContent(
+            child: Form(
             key: _formKey,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text('Reset your password', style: t.headlineMedium),
-                const SizedBox(height: Gap.sm),
-                Text(
-                  'Enter the email linked to your account and we\'ll send you a reset link.',
-                  style: t.bodyMedium?.copyWith(color: AppColors.gray),
-                ),
                 const SizedBox(height: Gap.xxl),
                 LabeledField(
                   label: 'Email',
@@ -76,6 +72,7 @@ class _ForgotPasswordPageState extends ConsumerState<ForgotPasswordPage> {
                 PrimaryButton(label: 'Submit', loading: state.isLoading, onPressed: _submit),
               ],
             ),
+          ),
           ),
         ),
       ),

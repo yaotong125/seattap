@@ -28,30 +28,30 @@ final examAttendancesStreamProvider =
 class CurrentExamUiState {
   const CurrentExamUiState({
     this.selectedSeats = const [],
+    this.searchQuery = '',
     this.isFullSheet = false,
     this.isBusy = false,
-    this.searchQuery = '',
     this.fiamTriggered = false,
   });
 
   final List<String> selectedSeats;
+  final String searchQuery;
   final bool isFullSheet;
   final bool isBusy;
-  final String searchQuery;
   final bool fiamTriggered;
 
   CurrentExamUiState copyWith({
     List<String>? selectedSeats,
+    String? searchQuery,
     bool? isFullSheet,
     bool? isBusy,
-    String? searchQuery,
     bool? fiamTriggered,
   }) {
     return CurrentExamUiState(
       selectedSeats: selectedSeats ?? this.selectedSeats,
+      searchQuery: searchQuery ?? this.searchQuery,
       isFullSheet: isFullSheet ?? this.isFullSheet,
       isBusy: isBusy ?? this.isBusy,
-      searchQuery: searchQuery ?? this.searchQuery,
       fiamTriggered: fiamTriggered ?? this.fiamTriggered,
     );
   }
@@ -71,12 +71,18 @@ class CurrentExamViewModel extends Notifier<CurrentExamUiState> {
     await ref.read(inAppMessagingServiceProvider).triggerExamSessionOpened(courseCode);
   }
 
+  void clearSelection() {
+    state = state.copyWith(selectedSeats: const [], isFullSheet: false);
+  }
+
   void setSearchQuery(String query) {
+    if (state.searchQuery == query) return;
     state = state.copyWith(searchQuery: query);
   }
 
-  void clearSelection() {
-    state = state.copyWith(selectedSeats: const [], isFullSheet: false);
+  void clearSearch() {
+    if (state.searchQuery.isEmpty) return;
+    state = state.copyWith(searchQuery: '');
   }
 
   void setFullSheet(bool expanded) {
@@ -156,25 +162,6 @@ class CurrentExamViewModel extends Notifier<CurrentExamUiState> {
       selectedSeats: [seatCode],
       isFullSheet: false,
     );
-  }
-
-  /// Syncs multi-selection emitted by an external `SeatLayerController`.
-  void syncExternalSelection(
-    List<String> externalSeats,
-    Map<String, ExamAttendance> bySeat,
-  ) {
-    final normalized = externalSeats
-        .map((s) => s.trim().toUpperCase())
-        .where((s) => s.isNotEmpty)
-        .take(2)
-        .toList();
-    if (normalized.length == 2 &&
-        !bySeat.containsKey(normalized[0]) &&
-        !bySeat.containsKey(normalized[1])) {
-      state = state.copyWith(selectedSeats: [normalized.last], isFullSheet: false);
-      return;
-    }
-    state = state.copyWith(selectedSeats: normalized, isFullSheet: false);
   }
 
   Future<ScanOutcomeArgs?> confirmSwap(Map<String, ExamAttendance> bySeat) async {

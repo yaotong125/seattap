@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 
-/// Orange primary CTA with a built-in loading state that also blocks double taps.
+/// Coral primary CTA with a built-in loading state that also blocks double taps.
 class PrimaryButton extends StatelessWidget {
   const PrimaryButton({super.key, required this.label, this.onPressed, this.loading = false});
 
@@ -25,7 +25,7 @@ class PrimaryButton extends StatelessWidget {
   }
 }
 
-/// Text field with its label above the input (Brex form style).
+/// Text field with its label above the input (Coral Stay form style).
 class LabeledField extends StatelessWidget {
   const LabeledField({
     super.key,
@@ -61,7 +61,7 @@ class LabeledField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+        Text(label, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: AppColors.ink)),
         const SizedBox(height: Gap.sm),
         obscure
             ? _PasswordInput(field: this)

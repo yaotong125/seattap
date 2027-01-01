@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/services/in_app_messaging_service.dart';
 import '../../../core/services/nfc_service.dart';
+import '../../../core/services/seat_allocation_preference.dart';
 import '../../../core/services/sound_effect_service.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/status_view.dart';
@@ -122,7 +123,7 @@ class ScanNfcViewModel extends Notifier<ScanNfcState> {
     }
   }
 
-  /// Shared pipeline executed by BOTH hardware NTAG215 tag discovery AND `<Modal> Enter Matric ID`.
+  /// Shared pipeline for hardware NTAG215 scans and manual Matric ID entry.
   Future<ScanNavigationDecision?> submitMatricId(String rawMatricId) async {
     final trimmed = rawMatricId.trim().toUpperCase();
     if (trimmed.isEmpty || state.isProcessing) return null;
@@ -149,9 +150,11 @@ class ScanNfcViewModel extends Notifier<ScanNfcState> {
     CurrentExamRepository repo,
     String matricId,
   ) async {
+    final randomSeatAssignment = ref.read(randomSeatAssignmentEnabledProvider);
     final outcome = await repo.checkInStudent(
       examId: sessionKey.examId,
       rawMatricId: matricId,
+      randomSeatAssignment: randomSeatAssignment,
     );
 
     switch (outcome) {

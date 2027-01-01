@@ -3,10 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/widgets/common_widgets.dart';
+import '../../model/current_exam_repository.dart';
 import '../../model/scan_outcome_data.dart';
 import '../../model/sprint2_models.dart';
 
-/// `Select Action` slide-up modal bottom sheet (`Take Attendance` | `Check Out`).
+/// Action sheet for choosing between Take Attendance and Check Out.
 Future<ScanActionMode?> showSelectActionSheet(BuildContext context) {
   return showModalBottomSheet<ScanActionMode>(
     context: context,
@@ -38,7 +39,7 @@ Future<ScanActionMode?> showSelectActionSheet(BuildContext context) {
                 ),
               ),
               const SizedBox(height: Gap.lg),
-              Text('Select Action', style: t.titleLarge?.copyWith(color: AppColors.black)),
+              Text('Select Action', style: t.titleLarge?.copyWith(color: AppColors.ink)),
               const SizedBox(height: Gap.md),
               _ActionOptionTile(
                 icon: Icons.fact_check_outlined,
@@ -56,7 +57,7 @@ Future<ScanActionMode?> showSelectActionSheet(BuildContext context) {
               const SizedBox(height: Gap.lg),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(44),
+                  minimumSize: const Size.fromHeight(48),
                 ),
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('Cancel'),
@@ -86,7 +87,7 @@ class _ActionOptionTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     return Material(
-      color: AppColors.offWhite,
+      color: AppColors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(Radii.card),
         side: const BorderSide(color: AppColors.divider),
@@ -127,7 +128,7 @@ class _ActionOptionTile extends StatelessWidget {
   }
 }
 
-/// `<Modal> Swap Confirmation` supporting both 2-occupied swaps and 1-occupied moves.
+/// Confirmation dialog for swapping two students or moving one to an empty seat.
 Future<bool> showSwapConfirmDialog(
   BuildContext context, {
   required String seatA,
@@ -135,14 +136,18 @@ Future<bool> showSwapConfirmDialog(
   required ExamAttendance? occupantA,
   required ExamAttendance? occupantB,
 }) {
+  final String title;
   final String message;
   if (occupantA != null && occupantB != null) {
+    title = 'Swap Seats?';
     message = 'Swap ${occupantA.studentName} (Seat $seatA) with '
         '${occupantB.studentName} (Seat $seatB)? Both seat assignments will update immediately.';
   } else if (occupantA != null) {
+    title = 'Move Student?';
     message = 'Move ${occupantA.studentName} from Seat $seatA to empty Seat $seatB? '
         'The seat assignment will update immediately.';
   } else if (occupantB != null) {
+    title = 'Move Student?';
     message = 'Move ${occupantB.studentName} from Seat $seatB to empty Seat $seatA? '
         'The seat assignment will update immediately.';
   } else {
@@ -151,7 +156,7 @@ Future<bool> showSwapConfirmDialog(
 
   return showAppConfirmDialog(
     context,
-    title: 'Swap Seats?',
+    title: title,
     message: message,
     confirmLabel: 'Confirm',
     cancelLabel: 'Cancel',
@@ -159,7 +164,7 @@ Future<bool> showSwapConfirmDialog(
   );
 }
 
-/// `<Modal> Remove Confirmation` (destructive red Confirm CTA).
+/// Confirmation dialog for removing a student from their assigned seat.
 Future<bool> showRemoveConfirmDialog(
   BuildContext context, {
   required ExamAttendance occupant,
@@ -176,7 +181,228 @@ Future<bool> showRemoveConfirmDialog(
   );
 }
 
-/// `<Modal> Enter Matric ID` featuring the top-left circular close (`×`) button.
+/// Confirmation dialog previewing single or batch manual seat assignments.
+Future<bool> showAssignSeatsConfirmDialog(
+  BuildContext context, {
+  required List<ManualSeatAssignment> assignments,
+}) async {
+  if (assignments.isEmpty) return false;
+  final isSingle = assignments.length == 1;
+  final title = isSingle ? 'Assign Seat?' : 'Assign ${assignments.length} Seats?';
+
+  final res = await showDialog<bool>(
+    context: context,
+    builder: (ctx) {
+      final t = Theme.of(ctx).textTheme;
+      return Dialog(
+        key: const ValueKey('assign-seats-confirm-modal'),
+        insetPadding: const EdgeInsets.symmetric(horizontal: Gap.xl),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.dialog),
+          side: const BorderSide(color: AppColors.divider),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(Gap.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(title, style: t.titleLarge?.copyWith(color: AppColors.ink)),
+              const SizedBox(height: Gap.xs),
+              Text(
+                isSingle
+                    ? 'Confirm assigning the selected student to this seat in the manual plan.'
+                    : 'Confirm the seat assignments in the manual plan below.',
+                style: t.bodySmall?.copyWith(color: AppColors.gray, height: 1.4),
+              ),
+              const SizedBox(height: Gap.md),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: SingleChildScrollView(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(Radii.card),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: Gap.md, vertical: Gap.sm),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < assignments.length; i++) ...[
+                            if (i > 0) const Divider(height: 12),
+                            Row(
+                              children: [
+                                StatusBadge(
+                                  label: 'Seat ${assignments[i].seatCode}',
+                                  tone: BadgeTone.info,
+                                ),
+                                const SizedBox(width: Gap.sm),
+                                Expanded(
+                                  child: Text(
+                                    formatStudentIdentity(
+                                      assignments[i].student.name,
+                                      assignments[i].student.matricId,
+                                    ),
+                                    style: t.bodySmall?.copyWith(
+                                      color: AppColors.ink,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: Gap.xl),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: Gap.md),
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Confirm'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  return res ?? false;
+}
+
+/// Confirmation dialog for removing one or more students from selected seats.
+Future<bool> showBatchRemoveSeatsConfirmDialog(
+  BuildContext context, {
+  required List<ExamAttendance> occupants,
+}) async {
+  if (occupants.isEmpty) return false;
+  if (occupants.length == 1) {
+    return showRemoveConfirmDialog(context, occupant: occupants.first);
+  }
+
+  final res = await showDialog<bool>(
+    context: context,
+    builder: (ctx) {
+      final t = Theme.of(ctx).textTheme;
+      return Dialog(
+        key: const ValueKey('batch-remove-seats-confirm-modal'),
+        insetPadding: const EdgeInsets.symmetric(horizontal: Gap.xl),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.dialog),
+          side: const BorderSide(color: AppColors.divider),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(Gap.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Remove ${occupants.length} Students?',
+                style: t.titleLarge?.copyWith(color: AppColors.ink),
+              ),
+              const SizedBox(height: Gap.xs),
+              Text(
+                'This will clear the seat allocations for all selected students.',
+                style: t.bodySmall?.copyWith(color: AppColors.gray, height: 1.4),
+              ),
+              const SizedBox(height: Gap.md),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: SingleChildScrollView(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(Radii.card),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: Gap.md, vertical: Gap.sm),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < occupants.length; i++) ...[
+                            if (i > 0) const Divider(height: 12),
+                            Row(
+                              children: [
+                                StatusBadge(
+                                  label: 'Seat ${occupants[i].seatCode}',
+                                  tone: BadgeTone.neutral,
+                                ),
+                                const SizedBox(width: Gap.sm),
+                                Expanded(
+                                  child: Text(
+                                    formatStudentIdentity(
+                                      occupants[i].studentName,
+                                      occupants[i].matricId,
+                                    ),
+                                    style: t.bodySmall?.copyWith(
+                                      color: AppColors.ink,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: Gap.xl),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: Gap.md),
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.error,
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Confirm'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  return res ?? false;
+}
+
+/// Manual Matric ID entry dialog used as a fallback when NFC is unavailable.
 Future<String?> showEnterMatricIdDialog(BuildContext context) {
   return showDialog<String>(
     context: context,
@@ -225,24 +451,35 @@ class _EnterMatricIdDialogState extends State<_EnterMatricIdDialog> {
             children: [
               Row(
                 children: [
-                  SizedBox(
-                    width: 36,
-                    height: 36,
-                    child: Material(
-                      color: AppColors.surfaceMuted,
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: () => Navigator.pop(context),
-                        child: const Icon(Icons.close, size: 18, color: AppColors.ink),
+                  Tooltip(
+                    message: 'Close',
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () => Navigator.pop(context),
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Center(
+                          child: DecoratedBox(
+                            decoration: const BoxDecoration(
+                              color: AppColors.surfaceMuted,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const SizedBox(
+                              width: 36,
+                              height: 36,
+                              child: Icon(Icons.close_rounded, size: 18, color: AppColors.ink),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: Gap.xs),
                   Expanded(
                     child: Text(
                       'Enter Matric ID',
-                      style: t.titleLarge?.copyWith(fontSize: 18, color: AppColors.black),
+                      style: t.titleLarge?.copyWith(fontSize: 18, color: AppColors.ink),
                     ),
                   ),
                 ],
@@ -273,7 +510,7 @@ class _EnterMatricIdDialogState extends State<_EnterMatricIdDialog> {
               ),
               const SizedBox(height: Gap.lg),
               FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                 onPressed: _submit,
                 child: const Text('Submit'),
               ),

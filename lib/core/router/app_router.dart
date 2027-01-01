@@ -7,6 +7,7 @@ import '../../features/auth/model/user_repository.dart';
 import '../../features/auth/view/forgot_password_page.dart';
 import '../../features/auth/view/sign_in_outcome_pages.dart';
 import '../../features/auth/view/sign_in_page.dart';
+import '../../features/current_exam/view/allocate_seats_page.dart';
 import '../../features/current_exam/view/attendance_page.dart';
 import '../../features/current_exam/view/chat_room_page.dart';
 import '../../features/current_exam/view/contact_absentees_page.dart';
@@ -91,6 +92,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/exam/:id',
         builder: (_, s) => ExamDetailsPage(examId: s.pathParameters['id']!),
+        routes: [
+          GoRoute(
+            path: 'allocate-seats',
+            builder: (_, s) => AllocateSeatsPage(examId: s.pathParameters['id']!),
+          ),
+        ],
       ),
       GoRoute(
         path: '/current-exam/:id',

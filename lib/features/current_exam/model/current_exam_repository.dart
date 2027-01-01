@@ -7,12 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/core_providers.dart';
 import 'enrollment_verification_service.dart';
 import 'flyer_chat_mapper.dart';
-import 'seatchart_bridge_payload.dart';
+import 'seat_map_utils.dart';
 import 'sprint2_models.dart';
 
-// ---------------------------------------------------------------------------
-// Typed Action Outcomes (1:1 with the Sprint 2 Prototype Outcome Screens)
-// ---------------------------------------------------------------------------
+// Typed action outcomes
 
 sealed class CheckInOutcome {
   const CheckInOutcome();
@@ -124,18 +122,75 @@ class RemoveSeatResult {
   final int totalCapacity;
 }
 
-// ---------------------------------------------------------------------------
-// Repository Contract
-// ---------------------------------------------------------------------------
+/// Pair of target seat and enrolled student for manual seat allocation.
+class ManualSeatAssignment {
+  const ManualSeatAssignment({
+    required this.seatCode,
+    required this.student,
+    required this.section,
+  });
+
+  final String seatCode;
+  final Student student;
+  final String section;
+}
+
+class AssignSeatsResult {
+  const AssignSeatsResult({
+    required this.assignedPlans,
+    required this.totalPlanned,
+    required this.totalCapacity,
+  });
+
+  final List<SeatPlanEntry> assignedPlans;
+  final int totalPlanned;
+  final int totalCapacity;
+}
+
+class BatchRemoveSeatsResult {
+  const BatchRemoveSeatsResult({
+    required this.removedPlans,
+    required this.remainingPlanned,
+    required this.totalCapacity,
+  });
+
+  final List<SeatPlanEntry> removedPlans;
+  final int remainingPlanned;
+  final int totalCapacity;
+}
+
+/// Server-side attendance counts produced by Firestore `count()` aggregations
+/// without downloading full student/enrollment document lists.
+class ExamAttendanceCounts {
+  const ExamAttendanceCounts({
+    required this.overallPresent,
+    required this.overallEnrolled,
+    required this.presentBySection,
+    required this.enrolledBySection,
+  });
+
+  final int overallPresent;
+  final int overallEnrolled;
+  final Map<String, int> presentBySection;
+  final Map<String, int> enrolledBySection;
+
+  int get overallAbsent =>
+      (overallEnrolled - overallPresent).clamp(0, overallEnrolled);
+}
+
+// Repository contract
 
 abstract class CurrentExamRepository {
   Stream<ExamSessionInfo?> watchSession(String examId);
   Stream<List<ExamAttendance>> watchAttendances(String examId);
+  Stream<List<SeatPlanEntry>> watchSeatPlans(String examId);
   Future<List<EnrolledStudentEntry>> fetchEnrolledRoster(ExamSessionInfo session);
+  Future<ExamAttendanceCounts> fetchAttendanceAggregations(ExamSessionInfo session);
 
   Future<CheckInOutcome> checkInStudent({
     required String examId,
     required String rawMatricId,
+    bool randomSeatAssignment = true,
   });
 
   Future<CheckOutOutcome> checkOutStudent({
@@ -160,7 +215,23 @@ abstract class CurrentExamRepository {
     required String seatCode,
   });
 
-  Stream<List<ChatMessage>> watchMessages(String examId);
+  Future<AssignSeatsResult> assignSeatsManually({
+    required String examId,
+    required List<ManualSeatAssignment> assignments,
+  });
+
+  Future<BatchRemoveSeatsResult> removeStudentsFromSeats({
+    required String examId,
+    required List<String> seatCodes,
+  });
+
+  Stream<List<ChatMessage>> watchMessages(String examId, {int limit = 30});
+
+  Future<List<ChatMessage>> fetchOlderMessages({
+    required String examId,
+    required DateTime beforeSentAt,
+    int limit = 30,
+  });
 
   Future<void> sendMessage({
     required String examId,
@@ -178,9 +249,7 @@ abstract class CurrentExamRepository {
   });
 }
 
-// ---------------------------------------------------------------------------
-// In-Memory Implementation (Used by Unit/Widget Tests & `mock-ongoing-1` Demo)
-// ---------------------------------------------------------------------------
+// In-memory repository used by unit/widget tests
 
 class InMemoryCurrentExamRepository implements CurrentExamRepository, EnrollmentLookupDataSource {
   InMemoryCurrentExamRepository({
@@ -188,6 +257,7 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
     required Map<String, Student> students,
     required List<Enrollment> enrollments,
     Map<String, List<ExamAttendance>>? initialAttendances,
+    Map<String, List<SeatPlanEntry>>? initialSeatPlans,
     Map<String, List<ChatMessage>>? initialMessages,
     DateTime Function()? clock,
     math.Random? random,
@@ -198,6 +268,9 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
         _random = random ?? math.Random() {
     for (final entry in (initialAttendances ?? const <String, List<ExamAttendance>>{}).entries) {
       _attendances[entry.key] = List.of(entry.value);
+    }
+    for (final entry in (initialSeatPlans ?? const <String, List<SeatPlanEntry>>{}).entries) {
+      _seatPlans[entry.key] = List.of(entry.value);
     }
     for (final entry in (initialMessages ?? const <String, List<ChatMessage>>{}).entries) {
       _messages[entry.key] = List.of(entry.value);
@@ -211,16 +284,17 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
   final math.Random _random;
 
   final Map<String, List<ExamAttendance>> _attendances = {};
+  final Map<String, List<SeatPlanEntry>> _seatPlans = {};
   final Map<String, List<ChatMessage>> _messages = {};
 
   final _sessionCtrl = StreamController<void>.broadcast();
   final _attendanceCtrl = StreamController<void>.broadcast();
+  final _seatPlanCtrl = StreamController<void>.broadcast();
   final _messageCtrl = StreamController<void>.broadcast();
 
   late final EnrollmentVerificationService _verifier = EnrollmentVerificationService(this);
 
-  /// Creates a rich demo dataset matching the Sprint 2 Figma prototype (18 / 24 checked in,
-  /// Sections 01–03, 6 absentees with phone numbers, and extra test students for Stage 1 & 2).
+  /// Seeded in-memory fixture for tests (18/24 checked in across Sections 01–03).
   factory InMemoryCurrentExamRepository.seededDemo({
     String examId = 'mock-ongoing-1',
     math.Random? random,
@@ -400,6 +474,7 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
     return ExamSessionInfo(
       examId: base.examId,
       code: base.code,
+      courseCodes: base.courseCodes,
       courseName: base.courseName,
       building: base.building,
       hall: base.hall,
@@ -421,12 +496,22 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
   }
 
   @override
+  Stream<List<SeatPlanEntry>> watchSeatPlans(String examId) async* {
+    yield List.unmodifiable(_seatPlans[examId] ?? const []);
+    await for (final _ in _seatPlanCtrl.stream) {
+      yield List.unmodifiable(_seatPlans[examId] ?? const []);
+    }
+  }
+
+  @override
   Future<List<EnrolledStudentEntry>> fetchEnrolledRoster(ExamSessionInfo session) async {
+    final allowedCodes = session.effectiveCourseCodes.toSet();
     final allowedSections = session.sections.map(normalizeSectionCode).toSet();
+    final acceptsAll = allowedSections.isEmpty || allowedSections.contains('ALL');
     final entries = <EnrolledStudentEntry>[];
     for (final e in _enrollments) {
-      if (e.code == session.code.toUpperCase() &&
-          (allowedSections.isEmpty || allowedSections.contains(e.section))) {
+      if (allowedCodes.contains(e.code.toUpperCase()) &&
+          (acceptsAll || allowedSections.contains(e.section))) {
         final student = _students[e.matricId] ??
             Student(matricId: e.matricId, name: e.matricId, phoneNo: '');
         entries.add(EnrolledStudentEntry(student: student, section: e.section));
@@ -437,9 +522,53 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
   }
 
   @override
+  Future<ExamAttendanceCounts> fetchAttendanceAggregations(ExamSessionInfo session) async {
+    final allowedCodes = session.effectiveCourseCodes.toSet();
+    final rawAllowedSections = session.sections
+        .map(normalizeSectionCode)
+        .where((s) => s.isNotEmpty)
+        .toSet();
+    final acceptsAll = rawAllowedSections.isEmpty || rawAllowedSections.contains('ALL');
+    final concreteSections = rawAllowedSections.where((s) => s != 'ALL').toSet();
+
+    final matchingEnrollments = _enrollments.where((e) =>
+        allowedCodes.contains(e.code.toUpperCase()) &&
+        (acceptsAll || concreteSections.contains(e.section)));
+
+    final enrolledBySection = <String, int>{
+      for (final s in concreteSections) s: 0,
+    };
+    var overallEnrolled = 0;
+    for (final e in matchingEnrollments) {
+      overallEnrolled++;
+      if (e.section.isNotEmpty) {
+        enrolledBySection[e.section] = (enrolledBySection[e.section] ?? 0) + 1;
+      }
+    }
+
+    final attendances = _attendances[session.examId] ?? const <ExamAttendance>[];
+    final presentBySection = <String, int>{
+      for (final s in enrolledBySection.keys) s: 0,
+    };
+    for (final a in attendances) {
+      if (a.section.isNotEmpty) {
+        presentBySection[a.section] = (presentBySection[a.section] ?? 0) + 1;
+      }
+    }
+
+    return ExamAttendanceCounts(
+      overallPresent: attendances.length,
+      overallEnrolled: overallEnrolled,
+      presentBySection: presentBySection,
+      enrolledBySection: enrolledBySection,
+    );
+  }
+
+  @override
   Future<CheckInOutcome> checkInStudent({
     required String examId,
     required String rawMatricId,
+    bool randomSeatAssignment = true,
   }) async {
     final session = _currentSession(examId);
     final matricId = rawMatricId.trim().toUpperCase();
@@ -455,6 +584,7 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
       rawMatricId: matricId,
       examId: examId,
       currentExamCourseCode: session.code,
+      examCourseCodes: session.effectiveCourseCodes,
       examVenueLabel: session.hallDisplay,
     );
 
@@ -477,9 +607,24 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
 
     final occupiedSeats = list.map((a) => a.seatCode).toSet();
     final allSeats = session.venue.generateSeatCodes();
-    final assignedSeat = RandomSeatAllocator.pickAvailableSeat(
+    final plans = _seatPlans[examId] ?? const <SeatPlanEntry>[];
+    String? plannedSeat;
+    final reservedForOthers = <String>{};
+    if (!randomSeatAssignment) {
+      for (final p in plans) {
+        if (p.matricId == passed.matricId) {
+          plannedSeat = p.seatCode;
+        } else {
+          reservedForOthers.add(p.seatCode);
+        }
+      }
+    }
+    final assignedSeat = RandomSeatAllocator.pickSeatForCheckIn(
       allSeats: allSeats,
       occupiedSeats: occupiedSeats,
+      randomize: randomSeatAssignment,
+      plannedSeatForStudent: plannedSeat,
+      reservedSeatsForOthers: reservedForOthers,
       random: _random,
     );
 
@@ -629,11 +774,108 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
   }
 
   @override
-  Stream<List<ChatMessage>> watchMessages(String examId) async* {
-    yield List.unmodifiable(_messages[examId] ?? const []);
-    await for (final _ in _messageCtrl.stream) {
-      yield List.unmodifiable(_messages[examId] ?? const []);
+  Future<AssignSeatsResult> assignSeatsManually({
+    required String examId,
+    required List<ManualSeatAssignment> assignments,
+  }) async {
+    if (assignments.isEmpty) {
+      throw StateError('Select at least one seat and student to assign.');
     }
+    final planList = _seatPlans.putIfAbsent(examId, () => []);
+    final plannedSeats = planList.map((p) => RandomSeatAllocator.normalizeSeatCode(p.seatCode)).toSet();
+    final plannedMatrics = planList.map((p) => p.matricId.trim().toUpperCase()).toSet();
+
+    final created = <SeatPlanEntry>[];
+    final now = _clock();
+    for (final item in assignments) {
+      final normSeat = RandomSeatAllocator.normalizeSeatCode(item.seatCode);
+      final normMatric = item.student.matricId.trim().toUpperCase();
+      if (plannedSeats.contains(normSeat)) {
+        throw StateError('Seat $normSeat is already assigned in the plan.');
+      }
+      if (plannedMatrics.contains(normMatric)) {
+        throw StateError('${item.student.name} ($normMatric) is already assigned a seat in the plan.');
+      }
+      plannedSeats.add(normSeat);
+      plannedMatrics.add(normMatric);
+      created.add(
+        SeatPlanEntry(
+          matricId: normMatric,
+          studentName: item.student.name.isNotEmpty ? item.student.name : normMatric,
+          section: normalizeSectionCode(item.section),
+          seatCode: normSeat,
+          assignedAt: now,
+        ),
+      );
+    }
+
+    planList.addAll(created);
+    _seatPlanCtrl.add(null);
+
+    return AssignSeatsResult(
+      assignedPlans: created,
+      totalPlanned: planList.length,
+      totalCapacity: _sessions[examId]?.totalCapacity ?? 24,
+    );
+  }
+
+  @override
+  Future<BatchRemoveSeatsResult> removeStudentsFromSeats({
+    required String examId,
+    required List<String> seatCodes,
+  }) async {
+    final targets = seatCodes
+        .map(RandomSeatAllocator.normalizeSeatCode)
+        .where((s) => s.isNotEmpty)
+        .toSet();
+    if (targets.isEmpty) {
+      throw StateError('Select at least one occupied seat to remove.');
+    }
+    final planList = _seatPlans[examId] ?? [];
+    final removed = <SeatPlanEntry>[];
+    planList.removeWhere((p) {
+      final match = targets.contains(RandomSeatAllocator.normalizeSeatCode(p.seatCode));
+      if (match) removed.add(p);
+      return match;
+    });
+    if (removed.isEmpty) {
+      throw StateError('No students are currently assigned to the selected seats in the plan.');
+    }
+    _seatPlanCtrl.add(null);
+    return BatchRemoveSeatsResult(
+      removedPlans: removed,
+      remainingPlanned: planList.length,
+      totalCapacity: _sessions[examId]?.totalCapacity ?? 24,
+    );
+  }
+
+  @override
+  Stream<List<ChatMessage>> watchMessages(String examId, {int limit = 30}) async* {
+    List<ChatMessage> sliceLatest() {
+      final all = List<ChatMessage>.of(_messages[examId] ?? const [])
+        ..sort((a, b) => a.sentAt.compareTo(b.sentAt));
+      if (all.length <= limit) return List.unmodifiable(all);
+      return List.unmodifiable(all.sublist(all.length - limit));
+    }
+
+    yield sliceLatest();
+    await for (final _ in _messageCtrl.stream) {
+      yield sliceLatest();
+    }
+  }
+
+  @override
+  Future<List<ChatMessage>> fetchOlderMessages({
+    required String examId,
+    required DateTime beforeSentAt,
+    int limit = 30,
+  }) async {
+    final older = (_messages[examId] ?? const <ChatMessage>[])
+        .where((m) => m.sentAt.isBefore(beforeSentAt))
+        .toList()
+      ..sort((a, b) => b.sentAt.compareTo(a.sentAt));
+    final page = older.take(limit).toList().reversed.toList();
+    return List.unmodifiable(page);
   }
 
   @override
@@ -679,14 +921,41 @@ class InMemoryCurrentExamRepository implements CurrentExamRepository, Enrollment
   }
 }
 
-// ---------------------------------------------------------------------------
-// Cloud Firestore Production Implementation
-// ---------------------------------------------------------------------------
+// Cloud Firestore repository
 
-class FirestoreEnrollmentLookupDataSource implements EnrollmentLookupDataSource {
+class FirestoreEnrollmentLookupDataSource
+    implements EnrollmentLookupDataSource, EnrollmentCountDataSource {
   const FirestoreEnrollmentLookupDataSource(this._db);
 
   final FirebaseFirestore _db;
+
+  @override
+  Future<bool> hasEnrollmentForAnyCourse({
+    required String matricId,
+    required List<String> courseCodes,
+  }) async {
+    final norm = matricId.trim().toUpperCase();
+    final codes = courseCodes
+        .map((c) => c.trim().toUpperCase())
+        .where((c) => c.isNotEmpty)
+        .toList();
+    if (norm.isEmpty || codes.isEmpty) return false;
+
+    final primaryQuery = _db.collection('enrollments').where('matric_id', isEqualTo: norm);
+    final q1 = codes.length == 1
+        ? primaryQuery.where('code', isEqualTo: codes.first)
+        : primaryQuery.where('code', whereIn: codes.take(30).toList());
+    final snap1 = await q1.count().get();
+    if ((snap1.count ?? 0) > 0) return true;
+
+    // Fallback for legacy manual docs using camelCase `matricId`
+    final altQuery = _db.collection('enrollments').where('matricId', isEqualTo: norm);
+    final q2 = codes.length == 1
+        ? altQuery.where('code', isEqualTo: codes.first)
+        : altQuery.where('code', whereIn: codes.take(30).toList());
+    final snap2 = await q2.count().get();
+    return (snap2.count ?? 0) > 0;
+  }
 
   @override
   Future<List<String>> fetchCourseCodesByMatricId(String matricId) async {
@@ -755,26 +1024,24 @@ class FirestoreEnrollmentLookupDataSource implements EnrollmentLookupDataSource 
 class FirestoreCurrentExamRepository implements CurrentExamRepository {
   FirestoreCurrentExamRepository(this._db, {math.Random? random})
       : _random = random ?? math.Random(),
-        _verifier = EnrollmentVerificationService(FirestoreEnrollmentLookupDataSource(_db)),
-        _demoFallback = InMemoryCurrentExamRepository.seededDemo(random: random);
+        _verifier = EnrollmentVerificationService(FirestoreEnrollmentLookupDataSource(_db));
 
   final FirebaseFirestore _db;
   final math.Random _random;
   final EnrollmentVerificationService _verifier;
-  final InMemoryCurrentExamRepository _demoFallback;
   final Map<String, DateTime> _pendingMessageTimes = {};
-
-  bool _isMock(String examId) => examId.startsWith('mock-');
 
   CollectionReference<Map<String, dynamic>> _attendancesCol(String examId) =>
       _db.collection('exams').doc(examId).collection('attendances');
+
+  CollectionReference<Map<String, dynamic>> _seatPlansCol(String examId) =>
+      _db.collection('exams').doc(examId).collection('seat_plans');
 
   CollectionReference<Map<String, dynamic>> _messagesCol(String examId) =>
       _db.collection('exams').doc(examId).collection('messages');
 
   @override
   Stream<ExamSessionInfo?> watchSession(String examId) {
-    if (_isMock(examId)) return _demoFallback.watchSession(examId);
     return _db.collection('exams').doc(examId).snapshots().asyncMap(_hydrateSession);
   }
 
@@ -783,6 +1050,11 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     if (!doc.exists || d == null) return null;
 
     final code = ((d['code'] as String?) ?? (d['courseCode'] as String?) ?? '').trim().toUpperCase();
+    final rawCourseCodes = (d['courseCodes'] as List?) ?? const [];
+    final courseCodes = rawCourseCodes
+        .map((e) => e.toString().trim().toUpperCase())
+        .where((e) => e.isNotEmpty)
+        .toList();
     var courseName = ((d['courseName'] as String?) ?? '').trim();
     if (courseName.isEmpty && code.isNotEmpty) {
       try {
@@ -799,20 +1071,21 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     Venue? venue;
     if (hall.isNotEmpty) {
       try {
-        if (building.isNotEmpty) {
-          final vDoc = await _db.collection('venues').doc('${building}_$hall').get();
+        for (final candidate in canonicalVenueHallCandidates(hall)) {
+          final docId = building.isNotEmpty ? '${building}_$candidate' : candidate;
+          final vDoc = await _db.collection('venues').doc(docId).get();
           if (vDoc.exists && vDoc.data() != null) {
             venue = Venue.fromMap(vDoc.data()!);
+            break;
           }
-        }
-        if (venue == null) {
           final vQuery = await _db
               .collection('venues')
-              .where('hall', isEqualTo: hall)
+              .where('hall', isEqualTo: candidate)
               .limit(1)
               .get();
           if (vQuery.docs.isNotEmpty) {
             venue = Venue.fromMap(vQuery.docs.first.data());
+            break;
           }
         }
       } catch (_) {}
@@ -842,6 +1115,7 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     return ExamSessionInfo(
       examId: doc.id,
       code: code,
+      courseCodes: courseCodes.isNotEmpty ? courseCodes : (code.isNotEmpty ? [code] : const []),
       courseName: courseName,
       building: building,
       hall: hall,
@@ -856,7 +1130,6 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
 
   @override
   Stream<List<ExamAttendance>> watchAttendances(String examId) {
-    if (_isMock(examId)) return _demoFallback.watchAttendances(examId);
     return _attendancesCol(examId).snapshots().map(
           (snap) => snap.docs
               .map((d) => ExamAttendance.fromMap(d.id, d.data()))
@@ -866,21 +1139,32 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
   }
 
   @override
+  Stream<List<SeatPlanEntry>> watchSeatPlans(String examId) {
+    return _seatPlansCol(examId).snapshots().map(
+          (snap) => snap.docs
+              .map((d) => SeatPlanEntry.fromMap(d.id, d.data()))
+              .toList()
+            ..sort((a, b) => a.seatCode.compareTo(b.seatCode)),
+        );
+  }
+
+  @override
   Future<List<EnrolledStudentEntry>> fetchEnrolledRoster(ExamSessionInfo session) async {
-    if (_isMock(session.examId)) return _demoFallback.fetchEnrolledRoster(session);
-    if (session.code.isEmpty) return const [];
+    final codes = session.effectiveCourseCodes;
+    if (codes.isEmpty) return const [];
 
     final allowedSections = session.sections.map(normalizeSectionCode).toSet();
-    final snap = await _db
-        .collection('enrollments')
-        .where('code', isEqualTo: session.code.toUpperCase())
-        .get();
+    final acceptsAll = allowedSections.isEmpty || allowedSections.contains('ALL');
+    final query = codes.length == 1
+        ? _db.collection('enrollments').where('code', isEqualTo: codes.first)
+        : _db.collection('enrollments').where('code', whereIn: codes.take(30).toList());
+    final snap = await query.get();
 
     final matching = snap.docs
         .map((d) => Enrollment.fromMap(d.data()))
         .where((e) =>
             e.matricId.isNotEmpty &&
-            (allowedSections.isEmpty || allowedSections.contains(e.section)))
+            (acceptsAll || allowedSections.contains(e.section)))
         .toList();
 
     final roster = <EnrolledStudentEntry>[];
@@ -911,15 +1195,76 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     return roster;
   }
 
+  /// Uses server-side Firestore `count()` AggregateQueries so AttendancePage
+  /// never downloads full student or enrollment document lists.
+  @override
+  Future<ExamAttendanceCounts> fetchAttendanceAggregations(ExamSessionInfo session) async {
+    final codes = session.effectiveCourseCodes;
+    final rawSections = session.sections
+        .map(normalizeSectionCode)
+        .where((s) => s.isNotEmpty)
+        .toSet();
+    final acceptsAll = rawSections.isEmpty || rawSections.contains('ALL');
+    final sections = rawSections.where((s) => s != 'ALL').toList()..sort();
+
+    final overallPresentFuture = _attendancesCol(session.examId).count().get();
+    final enrolledBySectionFutures = <String, Future<AggregateQuerySnapshot>>{};
+    final presentBySectionFutures = <String, Future<AggregateQuerySnapshot>>{};
+
+    for (final sec in sections) {
+      presentBySectionFutures[sec] =
+          _attendancesCol(session.examId).where('section', isEqualTo: sec).count().get();
+      if (codes.isNotEmpty) {
+        final baseEnr = codes.length == 1
+            ? _db.collection('enrollments').where('code', isEqualTo: codes.first)
+            : _db.collection('enrollments').where('code', whereIn: codes.take(30).toList());
+        enrolledBySectionFutures[sec] =
+            baseEnr.where('section', isEqualTo: sec).count().get();
+      }
+    }
+
+    final overallEnrolledFuture = ((acceptsAll || sections.isEmpty) && codes.isNotEmpty)
+        ? (codes.length == 1
+                ? _db.collection('enrollments').where('code', isEqualTo: codes.first)
+                : _db.collection('enrollments').where('code', whereIn: codes.take(30).toList()))
+            .count()
+            .get()
+        : null;
+
+    final overallPresentSnap = await overallPresentFuture;
+    final presentBySection = <String, int>{};
+    final enrolledBySection = <String, int>{};
+
+    var sumEnrolled = 0;
+    for (final sec in sections) {
+      final pSnap = await presentBySectionFutures[sec]!;
+      presentBySection[sec] = pSnap.count ?? 0;
+      if (enrolledBySectionFutures.containsKey(sec)) {
+        final eSnap = await enrolledBySectionFutures[sec]!;
+        final eCount = eSnap.count ?? 0;
+        enrolledBySection[sec] = eCount;
+        sumEnrolled += eCount;
+      }
+    }
+
+    final overallEnrolled = overallEnrolledFuture != null
+        ? ((await overallEnrolledFuture).count ?? 0)
+        : sumEnrolled;
+
+    return ExamAttendanceCounts(
+      overallPresent: overallPresentSnap.count ?? 0,
+      overallEnrolled: overallEnrolled,
+      presentBySection: presentBySection,
+      enrolledBySection: enrolledBySection,
+    );
+  }
+
   @override
   Future<CheckInOutcome> checkInStudent({
     required String examId,
     required String rawMatricId,
+    bool randomSeatAssignment = true,
   }) async {
-    if (_isMock(examId)) {
-      return _demoFallback.checkInStudent(examId: examId, rawMatricId: rawMatricId);
-    }
-
     final matricId = rawMatricId.trim().toUpperCase();
     final examRef = _db.collection('exams').doc(examId);
     final examSnap = await examRef.get();
@@ -938,6 +1283,7 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
       rawMatricId: matricId,
       examId: examId,
       currentExamCourseCode: session.code,
+      examCourseCodes: session.effectiveCourseCodes,
       examVenueLabel: session.hallDisplay,
     );
 
@@ -976,9 +1322,27 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
 
     final occupiedSeats = existingRecords.map((a) => a.seatCode).toSet();
     final allSeats = session.venue.generateSeatCodes();
-    final assignedSeat = RandomSeatAllocator.pickAvailableSeat(
+    String? plannedSeat;
+    final reservedForOthers = <String>{};
+    if (!randomSeatAssignment) {
+      try {
+        final planSnap = await _seatPlansCol(examId).get();
+        for (final doc in planSnap.docs) {
+          final p = SeatPlanEntry.fromMap(doc.id, doc.data());
+          if (p.matricId == passed.matricId) {
+            plannedSeat = p.seatCode;
+          } else if (p.seatCode.isNotEmpty) {
+            reservedForOthers.add(p.seatCode);
+          }
+        }
+      } catch (_) {}
+    }
+    final assignedSeat = RandomSeatAllocator.pickSeatForCheckIn(
       allSeats: allSeats,
       occupiedSeats: occupiedSeats,
+      randomize: randomSeatAssignment,
+      plannedSeatForStudent: plannedSeat,
+      reservedSeatsForOthers: reservedForOthers,
       random: _random,
     );
 
@@ -1016,12 +1380,13 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
       return CheckInAlreadyCheckedIn(attendance: existingFromTx!);
     }
 
-    // Post-commit collision guard: if two invigilators randomly drew the same seat
-    // simultaneously, reassign the later check-in to another free seat.
+    // Post-commit collision guard: check count() first before reading documents.
     try {
-      final sameSeatSnap =
-          await _attendancesCol(examId).where('seatCode', isEqualTo: assignedSeat).get();
-      if (sameSeatSnap.docs.length > 1) {
+      final collisionCountSnap = await _attendancesCol(examId)
+          .where('seatCode', isEqualTo: assignedSeat)
+          .count()
+          .get();
+      if ((collisionCountSnap.count ?? 0) > 1) {
         final refreshedSnap = await _attendancesCol(examId).get();
         final refreshedRecords = refreshedSnap.docs
             .map((d) => ExamAttendance.fromMap(d.id, d.data()))
@@ -1035,6 +1400,7 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
           final reallocated = RandomSeatAllocator.pickAvailableSeat(
             allSeats: allSeats,
             occupiedSeats: takenNow,
+            randomize: randomSeatAssignment,
             random: _random,
           );
           if (reallocated != null) {
@@ -1053,10 +1419,6 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     required String examId,
     required String rawMatricId,
   }) async {
-    if (_isMock(examId)) {
-      return _demoFallback.checkOutStudent(examId: examId, rawMatricId: rawMatricId);
-    }
-
     final matricId = rawMatricId.trim().toUpperCase();
     final attRef = _attendancesCol(examId).doc(matricId);
     final snap = await attRef.get();
@@ -1087,14 +1449,6 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     required String seatCode,
     required String rawMatricId,
   }) async {
-    if (_isMock(examId)) {
-      return _demoFallback.verifySeat(
-        examId: examId,
-        seatCode: seatCode,
-        rawMatricId: rawMatricId,
-      );
-    }
-
     final matricId = rawMatricId.trim().toUpperCase();
     final normSeat = seatCode.trim().toUpperCase();
     final allSnap = await _attendancesCol(examId).get();
@@ -1148,10 +1502,6 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     required String seatA,
     required String seatB,
   }) async {
-    if (_isMock(examId)) {
-      return _demoFallback.swapSeats(examId: examId, seatA: seatA, seatB: seatB);
-    }
-
     final normA = seatA.trim().toUpperCase();
     final normB = seatB.trim().toUpperCase();
     final snap = await _attendancesCol(examId).get();
@@ -1192,33 +1542,30 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     required String examId,
     required String seatCode,
   }) async {
-    if (_isMock(examId)) {
-      return _demoFallback.removeStudentFromSeat(examId: examId, seatCode: seatCode);
-    }
-
     final normSeat = seatCode.trim().toUpperCase();
     final examRef = _db.collection('exams').doc(examId);
     final examSnap = await examRef.get();
     final session = await _hydrateSession(examSnap);
 
-    final snap = await _attendancesCol(examId).get();
-    final records =
-        snap.docs.map((d) => ExamAttendance.fromMap(d.id, d.data())).toList();
+    final targetSnap = await _attendancesCol(examId)
+        .where('seatCode', isEqualTo: normSeat)
+        .limit(1)
+        .get();
+    if (targetSnap.docs.isEmpty) {
+      throw StateError('No student is allocated to seat $normSeat.');
+    }
+    final targetDoc = targetSnap.docs.first;
+    final target = ExamAttendance.fromMap(targetDoc.id, targetDoc.data());
 
-    final target = records.firstWhere(
-      (r) => r.seatCode == normSeat,
-      orElse: () => throw StateError('No student is allocated to seat $normSeat.'),
-    );
-
-    final nextCount = (records.length - 1).clamp(0, 100000);
-    final batch = _db.batch();
-    batch.delete(_attendancesCol(examId).doc(target.matricId));
-    batch.update(examRef, {
+    await _attendancesCol(examId).doc(target.matricId).delete();
+    // Server-side count() aggregation avoids downloading all attendance documents.
+    final remainingCountSnap = await _attendancesCol(examId).count().get();
+    final nextCount = remainingCountSnap.count ?? 0;
+    await examRef.update({
       'no_of_attendees': nextCount,
       'checkedIn': nextCount,
       'updatedAt': FieldValue.serverTimestamp(),
     });
-    await batch.commit();
 
     return RemoveSeatResult(
       clearedSeatCode: normSeat,
@@ -1229,9 +1576,110 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
   }
 
   @override
-  Stream<List<ChatMessage>> watchMessages(String examId) {
-    if (_isMock(examId)) return _demoFallback.watchMessages(examId);
-    return _messagesCol(examId).orderBy('sentAt').snapshots().map(
+  Future<AssignSeatsResult> assignSeatsManually({
+    required String examId,
+    required List<ManualSeatAssignment> assignments,
+  }) async {
+    if (assignments.isEmpty) {
+      throw StateError('Select at least one seat and student to assign.');
+    }
+
+    final examRef = _db.collection('exams').doc(examId);
+    final examSnap = await examRef.get();
+    final session = await _hydrateSession(examSnap);
+    final existingSnap = await _seatPlansCol(examId).get();
+    final existingPlans =
+        existingSnap.docs.map((d) => SeatPlanEntry.fromMap(d.id, d.data())).toList();
+
+    final plannedSeats = existingPlans.map((p) => RandomSeatAllocator.normalizeSeatCode(p.seatCode)).toSet();
+    final plannedMatrics = existingPlans.map((p) => p.matricId.trim().toUpperCase()).toSet();
+
+    final now = DateTime.now();
+    final created = <SeatPlanEntry>[];
+    final batch = _db.batch();
+
+    for (final item in assignments) {
+      final normSeat = RandomSeatAllocator.normalizeSeatCode(item.seatCode);
+      final normMatric = item.student.matricId.trim().toUpperCase();
+      if (plannedSeats.contains(normSeat)) {
+        throw StateError('Seat $normSeat is already assigned in the plan.');
+      }
+      if (plannedMatrics.contains(normMatric)) {
+        throw StateError('${item.student.name} ($normMatric) is already assigned a seat in the plan.');
+      }
+      plannedSeats.add(normSeat);
+      plannedMatrics.add(normMatric);
+
+      final entry = SeatPlanEntry(
+        matricId: normMatric,
+        studentName: item.student.name.isNotEmpty ? item.student.name : normMatric,
+        section: normalizeSectionCode(item.section),
+        seatCode: normSeat,
+        assignedAt: now,
+      );
+      created.add(entry);
+      batch.set(_seatPlansCol(examId).doc(normMatric), entry.toMap());
+    }
+
+    await batch.commit();
+    final totalPlannedSnap = await _seatPlansCol(examId).count().get();
+
+    return AssignSeatsResult(
+      assignedPlans: created,
+      totalPlanned: totalPlannedSnap.count ?? (existingPlans.length + created.length),
+      totalCapacity: session?.totalCapacity ?? 24,
+    );
+  }
+
+  @override
+  Future<BatchRemoveSeatsResult> removeStudentsFromSeats({
+    required String examId,
+    required List<String> seatCodes,
+  }) async {
+    final targets = seatCodes
+        .map(RandomSeatAllocator.normalizeSeatCode)
+        .where((s) => s.isNotEmpty)
+        .toSet();
+    if (targets.isEmpty) {
+      throw StateError('Select at least one occupied seat to remove.');
+    }
+
+    final examRef = _db.collection('exams').doc(examId);
+    final examSnap = await examRef.get();
+    final session = await _hydrateSession(examSnap);
+    final snap = await _seatPlansCol(examId).get();
+    final plans =
+        snap.docs.map((d) => SeatPlanEntry.fromMap(d.id, d.data())).toList();
+
+    final toRemove = plans
+        .where((p) => targets.contains(RandomSeatAllocator.normalizeSeatCode(p.seatCode)))
+        .toList();
+    if (toRemove.isEmpty) {
+      throw StateError('No students are currently assigned to the selected seats in the plan.');
+    }
+
+    final batch = _db.batch();
+    for (final plan in toRemove) {
+      batch.delete(_seatPlansCol(examId).doc(plan.matricId));
+    }
+    await batch.commit();
+    final remainingPlannedSnap = await _seatPlansCol(examId).count().get();
+
+    return BatchRemoveSeatsResult(
+      removedPlans: toRemove,
+      remainingPlanned: remainingPlannedSnap.count ??
+          (plans.length - toRemove.length).clamp(0, 100000),
+      totalCapacity: session?.totalCapacity ?? 24,
+    );
+  }
+
+  @override
+  Stream<List<ChatMessage>> watchMessages(String examId, {int limit = 30}) {
+    return _messagesCol(examId)
+        .orderBy('sentAt', descending: true)
+        .limit(limit)
+        .snapshots()
+        .map(
           (snap) => snap.docs
               .map(
                 (doc) => ChatMessage.fromDoc(
@@ -1239,8 +1687,33 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
                   fallbackTime: _pendingMessageTimes.putIfAbsent(doc.id, DateTime.now),
                 ),
               )
+              .toList()
+              .reversed
               .toList(),
         );
+  }
+
+  @override
+  Future<List<ChatMessage>> fetchOlderMessages({
+    required String examId,
+    required DateTime beforeSentAt,
+    int limit = 30,
+  }) async {
+    final snap = await _messagesCol(examId)
+        .where('sentAt', isLessThan: Timestamp.fromDate(beforeSentAt))
+        .orderBy('sentAt', descending: true)
+        .limit(limit)
+        .get();
+    return snap.docs
+        .map(
+          (doc) => ChatMessage.fromDoc(
+            doc,
+            fallbackTime: _pendingMessageTimes.putIfAbsent(doc.id, DateTime.now),
+          ),
+        )
+        .toList()
+        .reversed
+        .toList();
   }
 
   @override
@@ -1263,22 +1736,6 @@ class FirestoreCurrentExamRepository implements CurrentExamRepository {
     if (kind != ExamChatMessageKind.text &&
         (attachmentUrl == null || attachmentUrl.trim().isEmpty)) {
       return;
-    }
-    if (_isMock(examId)) {
-      return _demoFallback.sendMessage(
-        examId: examId,
-        senderId: senderId,
-        senderName: senderName,
-        senderPhotoUrl: senderPhotoUrl,
-        text: clean,
-        kind: kind,
-        attachmentUrl: attachmentUrl,
-        fileName: fileName,
-        fileSize: fileSize,
-        mimeType: mimeType,
-        width: width,
-        height: height,
-      );
     }
     final safePhoto = (senderPhotoUrl != null &&
             senderPhotoUrl.trim().isNotEmpty &&

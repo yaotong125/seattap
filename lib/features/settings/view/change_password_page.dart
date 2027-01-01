@@ -6,6 +6,7 @@ import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/validators.dart';
+import '../../../core/widgets/common_widgets.dart';
 import '../../../core/widgets/form_widgets.dart';
 import '../../../core/widgets/status_view.dart';
 import '../viewmodel/change_password_viewmodel.dart';
@@ -52,10 +53,11 @@ class _ChangePasswordPageState extends ConsumerState<ChangePasswordPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Change password'),
+        title: const Text('Change Password'),
       ),
       body: SafeArea(
-        child: Form(
+        child: ReadableContent(
+          child: Form(
           key: _formKey,
           child: ListView(
             padding: const EdgeInsets.all(Gap.xl),
@@ -123,6 +125,7 @@ class _ChangePasswordPageState extends ConsumerState<ChangePasswordPage> {
             ],
           ),
         ),
+        ),
       ),
     );
   }
@@ -138,7 +141,7 @@ class _StepProgressBar extends StatelessWidget {
       borderRadius: BorderRadius.circular(Radii.input),
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: progress, end: progress),
-        duration: const Duration(milliseconds: 220),
+        duration: AppMotion.of(context, const Duration(milliseconds: 220)),
         curve: Curves.easeOut,
         builder: (_, value, _) => LinearProgressIndicator(
           value: value,

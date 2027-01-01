@@ -8,8 +8,7 @@ import '../../../../core/utils/formatters.dart';
 import '../../model/scan_outcome_data.dart';
 import '../../model/sprint2_models.dart';
 
-/// Scalloped & side-notched Uiverse Holographic Seat Ticket
-/// (`dexter-st/slippery-bird-76`, MIT License) rendered on `Ticket Info`.
+/// Scalloped holographic seat pass adapted from `dexter-st/slippery-bird-76` (MIT).
 class HolographicTicket extends StatelessWidget {
   const HolographicTicket({super.key, required this.ticket});
 
@@ -38,10 +37,8 @@ class HolographicTicket extends StatelessWidget {
             clipper: const _ScallopedTicketClipper(cutoutY: _cutoutY),
             child: Stack(
               children: [
-                // 1. Multi-layer holographic foil surface
                 const Positioned.fill(child: _HolographicFoilBackground()),
 
-                // 2. Top header ("TICKET" + scissors + dashed tear perforation)
                 Positioned(
                   left: 12,
                   right: 12,
@@ -76,7 +73,6 @@ class HolographicTicket extends StatelessWidget {
                   child: CustomPaint(painter: _TearLinePainter()),
                 ),
 
-                // 3. Frosted glass student & exam details card
                 Positioned(
                   left: 18,
                   right: 18,
@@ -112,7 +108,7 @@ class HolographicTicket extends StatelessWidget {
                           style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.black,
+                            color: AppColors.ink,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -151,7 +147,6 @@ class HolographicTicket extends StatelessWidget {
                   ),
                 ),
 
-                // 4. Assigned Seat Number + Barcode
                 Positioned(
                   left: 16,
                   right: 16,
@@ -166,7 +161,7 @@ class HolographicTicket extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w400,
-                          color: AppColors.black,
+                          color: AppColors.ink,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -175,7 +170,7 @@ class HolographicTicket extends StatelessWidget {
                         style: const TextStyle(
                           fontSize: 30,
                           fontWeight: FontWeight.w800,
-                          color: AppColors.black,
+                          color: AppColors.ink,
                         ),
                       ),
                     ],

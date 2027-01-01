@@ -7,7 +7,9 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/common_widgets.dart';
+import '../../../../core/widgets/radial_charts.dart';
 import '../../../auth/model/app_user.dart';
+import '../../../notifications/model/notification_repository.dart';
 import '../../model/exam.dart';
 
 /// Shared home scaffold for Invigilator Home and Exam Officer Dashboard.
@@ -16,20 +18,20 @@ class ExamHomeScaffold<T> extends StatelessWidget {
     super.key,
     required this.user,
     required this.now,
-    required this.subtitle,
     required this.dataAsync,
     required this.onRefresh,
     required this.onRetry,
     required this.sliversBuilder,
+    this.loadingSliver,
   });
 
   final AppUser user;
   final DateTime now;
-  final String subtitle;
   final AsyncValue<T> dataAsync;
   final Future<void> Function() onRefresh;
   final VoidCallback onRetry;
   final List<Widget> Function(T data) sliversBuilder;
+  final Widget? loadingSliver;
 
   @override
   Widget build(BuildContext context) {
@@ -41,12 +43,13 @@ class ExamHomeScaffold<T> extends StatelessWidget {
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(
-                child: HomeHeader(user: user, now: now, subtitle: subtitle),
+                child: HomeHeader(user: user, now: now),
               ),
               ...dataAsync.when(
                 skipLoadingOnRefresh: true,
-                loading: () => const [
-                  SliverFillRemaining(child: Center(child: CircularProgressIndicator())),
+                loading: () => [
+                  loadingSliver ??
+                      const SliverToBoxAdapter(child: ExamCardSkeletonList(itemCount: 3)),
                 ],
                 error: (_, _) => [
                   SliverToBoxAdapter(child: ExamsErrorState(onRetry: onRetry)),
@@ -62,35 +65,60 @@ class ExamHomeScaffold<T> extends StatelessWidget {
 }
 
 /// Greeting + Bell (→ Notifications) + Avatar (→ Profile), shared by both homes.
-class HomeHeader extends StatelessWidget {
-  const HomeHeader({super.key, required this.user, required this.now, required this.subtitle});
+class HomeHeader extends ConsumerWidget {
+  const HomeHeader({super.key, required this.user, required this.now});
 
   final AppUser user;
   final DateTime now;
-  final String subtitle;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final t = Theme.of(context).textTheme;
+    final unreadCount = ref.watch(unreadNotificationsCountProvider);
     return Padding(
       padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.lg, Gap.md, Gap.lg),
       child: Row(
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('${Fmt.greeting(now)}, ${user.firstName}',
-                    style: t.titleLarge, maxLines: 1, overflow: TextOverflow.ellipsis),
-                const SizedBox(height: Gap.xs),
-                Text(subtitle, style: t.bodySmall),
-              ],
+            child: Text(
+              '${Fmt.greeting(now)}, ${user.firstName}',
+              style: t.titleLarge,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-          IconButton(
-            tooltip: 'Notifications',
-            icon: const Icon(Icons.notifications_none_rounded),
-            onPressed: () => context.push(Routes.notifications),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Semantics(
+                button: true,
+                label: unreadCount > 0
+                    ? 'Notifications, $unreadCount unread'
+                    : 'Notifications',
+                child: IconButton(
+                  tooltip: 'Notifications',
+                  icon: const Icon(Icons.notifications_none_rounded),
+                  onPressed: () => context.push(Routes.notifications),
+                ),
+              ),
+              if (unreadCount > 0)
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: IgnorePointer(
+                    child: Container(
+                      key: const ValueKey('bell-unread-badge'),
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: AppColors.action,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppColors.white, width: 1.5),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(width: Gap.xs),
           Semantics(
@@ -127,14 +155,21 @@ class OngoingExamCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const StatusBadge(label: 'Current', tone: BadgeTone.success),
-              const Spacer(),
-              Text(Fmt.timeRange(exam.startAt, exam.endAt), style: t.bodySmall),
+              if (exam.courseCodesDisplay.isNotEmpty)
+                Text(exam.courseCodesDisplay, style: t.bodySmall),
+              if (exam.courseCodesDisplay.isNotEmpty) const SizedBox(width: Gap.sm),
+              Expanded(
+                child: Text(
+                  Fmt.timeRange(exam.startAt, exam.endAt),
+                  style: t.bodySmall,
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: Gap.lg),
-          Text(exam.courseCode, style: t.bodySmall),
-          const SizedBox(height: Gap.xs),
+          const SizedBox(height: Gap.md),
           Text(exam.courseName, style: t.titleLarge),
           const SizedBox(height: Gap.sm),
           Row(
@@ -167,7 +202,10 @@ class SeatProgress extends StatelessWidget {
             Text('Seats checked in', style: t.bodySmall),
             const Spacer(),
             Text('${exam.checkedIn} / ${exam.totalSeats}',
-                style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+                style: t.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                )),
           ],
         ),
         const SizedBox(height: Gap.sm),
@@ -176,7 +214,7 @@ class SeatProgress extends StatelessWidget {
           child: LinearProgressIndicator(
             value: exam.checkInRatio,
             minHeight: 8,
-            color: AppColors.success,
+            color: TrafficLightProgress.colorForRatio(exam.checkInRatio),
             backgroundColor: AppColors.surfaceMuted,
             semanticsLabel: 'Seats checked in',
           ),
@@ -214,7 +252,7 @@ class ExamTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 2),
                   Text(
-                    '${exam.courseCode.isEmpty ? '' : '${exam.courseCode} · '}'
+                    '${exam.courseCodesDisplay.isEmpty ? '' : '${exam.courseCodesDisplay} · '}'
                     '${Fmt.time(exam.startAt)} · ${exam.venue}',
                     style: t.bodySmall,
                     maxLines: 1,
@@ -260,7 +298,11 @@ class _DateBlock extends StatelessWidget {
                   fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.gray, height: 1.2)),
           Text('${date.day}',
               style: const TextStyle(
-                  fontSize: 18, fontWeight: FontWeight.w500, color: AppColors.ink, height: 1.2)),
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.ink,
+                  height: 1.2,
+                  fontFeatures: [FontFeature.tabularFigures()])),
         ],
       ),
     );

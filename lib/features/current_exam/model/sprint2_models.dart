@@ -2,12 +2,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'flyer_chat_mapper.dart';
 
-/// Normalizes a section value such as `"1"`, `"01"`, or `"Section 01"` into `"01"`.
+/// Normalizes a section value such as `"1"`, `"01"`, `"*01"`, or `"Section 01"` into `"01"`.
 String normalizeSectionCode(Object? raw) {
   if (raw == null) return '';
   var text = raw.toString().trim();
   if (text.isEmpty) return '';
   text = text.replaceFirst(RegExp(r'^section\s*', caseSensitive: false), '').trim();
+  text = text.replaceFirst(RegExp(r'^\*+'), '').trim();
   final asInt = int.tryParse(text);
   if (asInt != null) {
     return asInt.toString().padLeft(2, '0');
@@ -15,11 +16,59 @@ String normalizeSectionCode(Object? raw) {
   return text.toUpperCase();
 }
 
-/// Formats a normalized section code (`"01"`) as `"Section 01"`.
+/// True for single-student section entries like `"1. DEVINDA WEERASINGHE DOLAPIHILLEGE"`.
+bool isNamedStudentSection(String raw) =>
+    RegExp(r'^\d+\.\s+[A-Za-z]').hasMatch(raw.trim());
+
+/// Formats a section code for display (`"01"` -> `"Section 01"`, `"ALL"` -> `"All Sections"`).
+/// Named single-student entries are returned as-is.
 String formatSectionLabel(String rawSection) {
-  final norm = normalizeSectionCode(rawSection);
+  final trimmed = rawSection.trim();
+  if (trimmed.isEmpty) return 'Unassigned';
+  if (isNamedStudentSection(trimmed)) {
+    return trimmed.replaceAll(RegExp(r'\s+'), ' ');
+  }
+  final norm = normalizeSectionCode(trimmed);
   if (norm.isEmpty) return 'Unassigned';
+  if (norm == 'ALL') return 'All Sections';
   return 'Section $norm';
+}
+
+/// Ordered hall name candidates covering UTM timetable spelling variants
+/// (`BK1` <-> `BK 1`, `MPK I` <-> `MPK 1`, and college names with parentheticals).
+List<String> canonicalVenueHallCandidates(String rawHall) {
+  final candidates = <String>[];
+  final seen = <String>{};
+
+  void add(String value) {
+    final clean = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (clean.isNotEmpty && seen.add(clean.toLowerCase())) {
+      candidates.add(clean);
+    }
+  }
+
+  String normalizeRoomCode(String input) {
+    var out = input.replaceAllMapped(
+      RegExp(r'\b(BK|MPK|DK)(\d+)\b', caseSensitive: false),
+      (m) => '${m.group(1)!.toUpperCase()} ${m.group(2)}',
+    );
+    if (RegExp(r'^MPK\s+I$', caseSensitive: false).hasMatch(out.trim())) {
+      out = 'MPK 1';
+    }
+    return out;
+  }
+
+  final exact = rawHall.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (exact.isEmpty) return const [];
+
+  add(exact);
+  add(normalizeRoomCode(exact));
+
+  final stripped = exact.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+  add(stripped);
+  add(normalizeRoomCode(stripped));
+
+  return candidates;
 }
 
 /// Formats a student name and Matric ID on one line as `name (matric_id)`.
@@ -42,7 +91,7 @@ String seatRowLabel(int rowIndex) {
   return label;
 }
 
-/// Venue layout category controlling how the `seatchart` seat map renders seating geometry.
+/// Venue layout category controlling how the native seat map renders seating geometry.
 enum VenueType {
   classroom,
   lectureHall;
@@ -85,7 +134,7 @@ enum VenueType {
   }
 }
 
-/// ERD entity: `Student (matric_id {pk}, name, phone_no)`.
+/// Student record (`students/{matric_id}`).
 class Student {
   const Student({
     required this.matricId,
@@ -119,7 +168,7 @@ class Student {
       };
 }
 
-/// ERD entity: `Course (code {pk}, name)`.
+/// Course record (`courses/{code}`).
 class Course {
   const Course({required this.code, required this.name});
 
@@ -140,7 +189,7 @@ class Course {
       };
 }
 
-/// ERD entity: `Enrollment (matric_id {pk, fk}, code {pk, fk}, section)`.
+/// Enrollment record (`enrollments/{matric_id}_{code}`).
 class Enrollment {
   const Enrollment({
     required this.matricId,
@@ -173,7 +222,7 @@ class Enrollment {
       };
 }
 
-/// ERD entity: `Venue (hall {pk}, building {pk}, type, row, column, aisle)`.
+/// Venue seating geometry (`venues/{building}_{hall}`).
 class Venue {
   const Venue({
     required this.hall,
@@ -183,7 +232,6 @@ class Venue {
     required this.aisle,
     this.type = VenueType.classroom,
     this.aisles = const [],
-    this.seatMapWebUrl,
   });
 
   final String hall;
@@ -198,14 +246,11 @@ class Venue {
   /// Optional explicit walking aisles (supports multi-aisle lecture halls).
   final List<int> aisles;
 
-  /// Optional override URL for the Vercel-hosted TypeScript `seatchart` seat map.
-  final String? seatMapWebUrl;
-
   String get documentId => building.trim().isEmpty ? hall.trim() : '${building.trim()}_${hall.trim()}';
 
   int get totalCapacity => (row <= 0 || column <= 0) ? 0 : row * column;
 
-  /// Resolves effective walking aisle column offsets matching `seatmap_web`.
+  /// Resolves effective walking aisle column offsets for the seat map layout.
   List<int> get effectiveAisles {
     final validExplicit = aisles.where((a) => a > 0 && a < column).toSet().toList()..sort();
     if (type == VenueType.lectureHall) {
@@ -289,12 +334,10 @@ class Venue {
       column: c,
       aisle: primaryAisle,
       aisles: parsedAisles,
-      seatMapWebUrl: (data['seatMapWebUrl'] as String?)?.trim(),
     );
   }
 
-  /// Fallback venue derived from total seat count when a legacy Sprint 1 exam
-  /// document does not yet have a matching `venues/{building}_{hall}` document.
+  /// Fallback venue derived from seat count when no venue doc exists.
   factory Venue.fallback({required String venueName, int totalSeats = 24}) {
     final cap = totalSeats > 0 ? totalSeats : 24;
     final cols = cap <= 24 ? 4 : (cap <= 60 ? 6 : 8);
@@ -317,7 +360,6 @@ class Venue {
         'row': row,
         'column': column,
         'aisle': aisles.length > 1 ? aisles : aisle,
-        if (seatMapWebUrl != null) 'seatMapWebUrl': seatMapWebUrl,
       };
 }
 
@@ -419,6 +461,54 @@ class ExamAttendance {
       };
 }
 
+/// Subcollection document `exams/{examId}/seat_plans/{matric_id}` representing
+/// a pre-assigned manual seat allocation plan independent of live check-ins.
+class SeatPlanEntry {
+  const SeatPlanEntry({
+    required this.matricId,
+    required this.studentName,
+    required this.section,
+    required this.seatCode,
+    required this.assignedAt,
+  });
+
+  final String matricId;
+  final String studentName;
+  final String section;
+  final String seatCode;
+  final DateTime assignedAt;
+
+  /// Adapts this planned allocation for display inside [SeatMapRenderer].
+  ExamAttendance toSeatMapOccupant() => ExamAttendance(
+        matricId: matricId,
+        studentName: studentName,
+        section: section,
+        seatCode: seatCode,
+        checkedInAt: assignedAt,
+      );
+
+  factory SeatPlanEntry.fromMap(String docId, Map<String, dynamic> data) {
+    final ts = data['assignedAt'];
+    return SeatPlanEntry(
+      matricId: ((data['matric_id'] as String?) ?? (data['matricId'] as String?) ?? docId)
+          .trim()
+          .toUpperCase(),
+      studentName: ((data['studentName'] as String?) ?? (data['name'] as String?) ?? '').trim(),
+      section: normalizeSectionCode(data['section']),
+      seatCode: ((data['seatCode'] as String?) ?? '').trim().toUpperCase(),
+      assignedAt: ts is Timestamp ? ts.toDate() : DateTime.now(),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'matric_id': matricId,
+        'studentName': studentName,
+        'section': section,
+        'seatCode': seatCode,
+        'assignedAt': Timestamp.fromDate(assignedAt),
+      };
+}
+
 /// Subcollection document `exams/{examId}/messages/{messageId}`.
 class ChatMessage {
   const ChatMessage({
@@ -501,7 +591,7 @@ class ChatMessage {
       };
 }
 
-/// Hydrated Sprint 2 exam session combining `Exam`, `Course`, and `Venue`.
+/// Hydrated exam session combining exam, course, and venue records.
 class ExamSessionInfo {
   const ExamSessionInfo({
     required this.examId,
@@ -515,10 +605,12 @@ class ExamSessionInfo {
     required this.startTime,
     required this.endTime,
     required this.venue,
+    this.courseCodes = const [],
   });
 
   final String examId;
   final String code;
+  final List<String> courseCodes;
   final String courseName;
   final String building;
   final String hall;
@@ -529,7 +621,21 @@ class ExamSessionInfo {
   final DateTime endTime;
   final Venue venue;
 
-  String get titleLabel => courseName.isEmpty ? code : '$code · $courseName';
+  List<String> get effectiveCourseCodes {
+    final set = <String>{
+      if (code.trim().isNotEmpty) code.trim().toUpperCase(),
+      for (final c in courseCodes)
+        if (c.trim().isNotEmpty) c.trim().toUpperCase(),
+    };
+    return set.toList();
+  }
+
+  String get courseCodesDisplay {
+    final codes = effectiveCourseCodes;
+    return codes.isEmpty ? code : codes.join(' / ');
+  }
+
+  String get titleLabel => courseName.isEmpty ? courseCodesDisplay : '$courseCodesDisplay · $courseName';
   String get hallDisplay => hall.isNotEmpty ? hall : venue.displayName;
   int get totalCapacity => venue.totalCapacity;
 }

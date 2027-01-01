@@ -22,9 +22,18 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
     context.go(Routes.signIn);
   }
 
-  void _next(bool isLast) => isLast
-      ? _finish()
-      : _controller.nextPage(duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  void _next(bool isLast) {
+    if (isLast) {
+      _finish();
+      return;
+    }
+    final duration = AppMotion.of(context, AppMotion.normal);
+    if (duration == Duration.zero) {
+      _controller.jumpToPage((_controller.page?.round() ?? 0) + 1);
+    } else {
+      _controller.nextPage(duration: duration, curve: Curves.easeOut);
+    }
+  }
 
   @override
   void dispose() {
@@ -50,7 +59,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                   padding: const EdgeInsets.only(right: Gap.sm),
                   child: AnimatedOpacity(
                     opacity: state.isLast ? 0 : 1,
-                    duration: const Duration(milliseconds: 150),
+                    duration: AppMotion.of(context, AppMotion.fast),
                     child:
                         TextButton(onPressed: state.isLast ? null : _finish, child: const Text('Skip')),
                   ),
@@ -64,31 +73,33 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                 onPageChanged: ref.read(onboardingViewModelProvider.notifier).setPage,
                 itemBuilder: (_, i) {
                   final s = slides[i];
-                  return Padding(
-                    padding: Gap.page,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 64,
-                          height: 64,
-                          decoration: BoxDecoration(
-                            color: AppColors.surfaceMuted,
-                            borderRadius: BorderRadius.circular(Radii.dialog),
-                            border: Border.all(color: AppColors.divider),
+                  return Center(
+                    child: SingleChildScrollView(
+                      padding: Gap.page,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 64,
+                            height: 64,
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceMuted,
+                              borderRadius: BorderRadius.circular(Radii.dialog),
+                              border: Border.all(color: AppColors.divider),
+                            ),
+                            child: Icon(s.icon, size: 32, color: AppColors.ink),
                           ),
-                          child: Icon(s.icon, size: 32, color: AppColors.ink),
-                        ),
-                        const SizedBox(height: Gap.xl),
-                        Text(s.title, style: t.headlineSmall, textAlign: TextAlign.center),
-                        const SizedBox(height: Gap.md),
-                        Text(
-                          s.body,
-                          style: t.bodyLarge?.copyWith(color: AppColors.gray),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
+                          const SizedBox(height: Gap.xl),
+                          Text(s.title, style: t.headlineSmall, textAlign: TextAlign.center),
+                          const SizedBox(height: Gap.md),
+                          Text(
+                            s.body,
+                            style: t.bodyLarge?.copyWith(color: AppColors.gray),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 },
@@ -105,7 +116,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                       children: [
                         for (var i = 0; i < slides.length; i++)
                           AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
+                            duration: AppMotion.of(context, const Duration(milliseconds: 200)),
                             margin: const EdgeInsets.symmetric(horizontal: Gap.xs),
                             width: i == state.pageIndex ? 24 : 8,
                             height: 8,

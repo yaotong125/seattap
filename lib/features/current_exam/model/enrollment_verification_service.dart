@@ -57,19 +57,16 @@ abstract class EnrollmentLookupDataSource {
   });
 }
 
-/// Implements the exact two-stage check-in enrollment verification specification:
-///
-/// **Stage 1**
-/// 1. Obtain a matric ID from an NFC tag (or manual entry).
-/// 2. Retrieve all course codes linked to the matric ID.
-/// 3. Check whether the current exam course code is among the retrieved course codes.
-/// 4. If found, pass verification and proceed to Stage 2; otherwise fail verification.
-///
-/// **Stage 2**
-/// 1. Retrieve the section number using the matric ID and the current exam course code.
-/// 2. Retrieve all sections linked to the current exam course code.
-/// 3. Check whether the section number is among the retrieved sections.
-/// 4. If found, pass verification; otherwise fail verification.
+/// Optional fast-path interface backed by Firestore server-side `count()` aggregation.
+abstract class EnrollmentCountDataSource {
+  Future<bool> hasEnrollmentForAnyCourse({
+    required String matricId,
+    required List<String> courseCodes,
+  });
+}
+
+/// Implements the two-stage check-in enrollment verification specification
+/// with cross-listed course (`examCourseCodes`) and `ALL`-section support.
 class EnrollmentVerificationService {
   const EnrollmentVerificationService(this._dataSource);
 
@@ -79,72 +76,96 @@ class EnrollmentVerificationService {
     required String rawMatricId,
     required String examId,
     required String currentExamCourseCode,
+    List<String> examCourseCodes = const [],
     String examVenueLabel = '',
   }) async {
     final matricId = rawMatricId.trim().toUpperCase();
-    final targetCode = currentExamCourseCode.trim().toUpperCase();
+    final primaryCode = currentExamCourseCode.trim().toUpperCase();
+    final candidateCodes = <String>{
+      if (primaryCode.isNotEmpty) primaryCode,
+      for (final c in examCourseCodes)
+        if (c.trim().isNotEmpty) c.trim().toUpperCase(),
+    }.toList();
     final venueSuffix = examVenueLabel.trim().isEmpty ? '' : ' for ${examVenueLabel.trim()}';
 
     if (matricId.isEmpty) {
       return EnrollmentVerificationFailed(
         stage: VerificationStage.stage1CourseEnrollment,
         matricId: matricId,
-        examCourseCode: targetCode,
+        examCourseCode: primaryCode,
         message: 'No valid Matric ID was detected from the card.',
       );
     }
 
-    // -------------------------------------------------------------------------
-    // STAGE 1: Verify course enrollment for the scanned Matric ID
-    // -------------------------------------------------------------------------
-    final linkedCourseCodes = await _dataSource.fetchCourseCodesByMatricId(matricId);
-    final normalizedCourses = linkedCourseCodes.map((c) => c.trim().toUpperCase()).toSet();
+    // Stage 1: verify course enrollment (use server-side count() when supported).
+    final String? matchedCode;
+    final ds = _dataSource;
+    if (ds is EnrollmentCountDataSource && candidateCodes.length == 1) {
+      final countSource = ds as EnrollmentCountDataSource;
+      final hasMatch = await countSource.hasEnrollmentForAnyCourse(
+        matricId: matricId,
+        courseCodes: candidateCodes,
+      );
+      matchedCode = hasMatch ? candidateCodes.first : null;
+    } else {
+      final linkedCourseCodes = await _dataSource.fetchCourseCodesByMatricId(matricId);
+      final normalizedCourses = linkedCourseCodes.map((c) => c.trim().toUpperCase()).toSet();
+      String? found;
+      for (final c in candidateCodes) {
+        if (normalizedCourses.contains(c)) {
+          found = c;
+          break;
+        }
+      }
+      matchedCode = found;
+    }
 
-    if (!normalizedCourses.contains(targetCode)) {
+    if (matchedCode == null) {
+      final codesLabel = candidateCodes.join(' / ');
       return EnrollmentVerificationFailed(
         stage: VerificationStage.stage1CourseEnrollment,
         matricId: matricId,
-        examCourseCode: targetCode,
-        message: 'Student ($matricId) is not enrolled in $targetCode.',
+        examCourseCode: primaryCode,
+        message: 'Student ($matricId) is not enrolled in $codesLabel.',
       );
     }
 
-    // -------------------------------------------------------------------------
-    // STAGE 2: Verify student's section against the current exam's sections
-    // -------------------------------------------------------------------------
+    // Stage 2: verify the student's section belongs to this exam session.
     final rawStudentSection = await _dataSource.fetchSectionForMatricAndCourse(
       matricId: matricId,
-      courseCode: targetCode,
+      courseCode: matchedCode,
     );
     final studentSection = normalizeSectionCode(rawStudentSection);
 
     final rawExamSections = await _dataSource.fetchExamSections(
       examId: examId,
-      courseCode: targetCode,
+      courseCode: matchedCode,
     );
     final examSections = rawExamSections
         .map(normalizeSectionCode)
         .where((s) => s.isNotEmpty)
         .toSet();
 
-    if (studentSection.isEmpty || !examSections.contains(studentSection)) {
+    final acceptsAllSections = examSections.isEmpty || examSections.contains('ALL');
+    if (!acceptsAllSections &&
+        (studentSection.isEmpty || !examSections.contains(studentSection))) {
       final sectionDetail = studentSection.isEmpty
           ? 'an unassigned section'
           : formatSectionLabel(studentSection);
       return EnrollmentVerificationFailed(
         stage: VerificationStage.stage2SectionAssignment,
         matricId: matricId,
-        examCourseCode: targetCode,
+        examCourseCode: matchedCode,
         studentSection: studentSection.isEmpty ? null : studentSection,
         message:
-            'Student ($matricId) is enrolled in $targetCode ($sectionDetail), '
+            'Student ($matricId) is enrolled in $matchedCode ($sectionDetail), '
             'which is not assigned to this exam session$venueSuffix.',
       );
     }
 
     return EnrollmentVerificationPassed(
       matricId: matricId,
-      courseCode: targetCode,
+      courseCode: matchedCode,
       section: studentSection,
     );
   }

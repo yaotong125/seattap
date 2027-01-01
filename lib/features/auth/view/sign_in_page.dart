@@ -8,6 +8,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/brand_mark.dart';
+import '../../../core/widgets/common_widgets.dart';
 import '../../../core/widgets/form_widgets.dart';
 import '../model/sign_in_result.dart';
 import '../viewmodel/sign_in_viewmodel.dart';
@@ -70,88 +71,91 @@ class _SignInPageState extends ConsumerState<SignInPage> {
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.xxxl, Gap.xl, Gap.xl),
-          child: AutofillGroup(
-            child: Form(
-              key: _formKey,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Align(alignment: Alignment.centerLeft, child: BrandMark(size: 48)),
-                  const SizedBox(height: Gap.xl),
-                  Text('Sign in', style: t.headlineMedium),
-                  const SizedBox(height: Gap.sm),
-                  Text('Use your SeatTap account to continue.',
-                      style: t.bodyMedium?.copyWith(color: AppColors.gray)),
-                  const SizedBox(height: Gap.xxl),
-                  if (state.error != null) ...[
-                    _ErrorBanner(message: state.error!),
-                    const SizedBox(height: Gap.lg),
-                  ],
-                  LabeledField(
-                    label: 'Email',
-                    controller: _email,
-                    hint: 'name@graduate.utm.my',
-                    keyboardType: TextInputType.emailAddress,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [AutofillHints.email],
-                    validator: Validators.email,
-                  ),
-                  const SizedBox(height: Gap.lg),
-                  LabeledField(
-                    label: 'Password',
-                    controller: _password,
-                    obscure: true,
-                    textInputAction: TextInputAction.done,
-                    autofillHints: const [AutofillHints.password],
-                    validator: (v) => Validators.required(v, 'Password'),
-                    onSubmitted: (_) => _signInWithEmail(),
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: busy ? null : () => context.push(Routes.forgotPassword),
-                      child: const Text('Forgot password?'),
-                    ),
-                  ),
-                  const SizedBox(height: Gap.sm),
-                  PrimaryButton(
-                    label: 'Sign In',
-                    loading: state.busy == SignInBusy.email,
-                    onPressed: busy ? null : _signInWithEmail,
-                  ),
-                  const SizedBox(height: Gap.xl),
-                  Row(
-                    children: [
-                      const Expanded(child: Divider()),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: Gap.md),
-                        child: Text('or', style: t.bodySmall),
-                      ),
-                      const Expanded(child: Divider()),
+          child: ReadableContent(
+            child: AutofillGroup(
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Align(alignment: Alignment.centerLeft, child: BrandMark(size: 48)),
+                    const SizedBox(height: Gap.xl),
+                    Text('Sign In', style: t.headlineMedium),
+                    const SizedBox(height: Gap.xxl),
+                    if (state.error != null) ...[
+                      _ErrorBanner(message: state.error!),
+                      const SizedBox(height: Gap.lg),
                     ],
-                  ),
-                  const SizedBox(height: Gap.xl),
-                  OutlinedButton(
-                    onPressed: busy ? null : _signInWithGoogle,
-                    child: state.busy == SignInBusy.google
-                        ? const SizedBox.square(
-                            dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              _GoogleGlyph(),
-                              SizedBox(width: Gap.md),
-                              Text('Sign in with Google'),
-                            ],
-                          ),
-                  ),
-                  const SizedBox(height: Gap.md),
-                  Text(
-                    'Google sign-in is available for @graduate.utm.my accounts.',
-                    style: t.bodySmall,
-                    textAlign: TextAlign.center,
-                  ),
-                ],
+                    LabeledField(
+                      label: 'Email',
+                      controller: _email,
+                      hint: 'name@graduate.utm.my',
+                      keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
+                      autofillHints: const [AutofillHints.email],
+                      validator: Validators.email,
+                      onChanged: (_) =>
+                          ref.read(signInViewModelProvider.notifier).clearError(),
+                    ),
+                    const SizedBox(height: Gap.lg),
+                    LabeledField(
+                      label: 'Password',
+                      controller: _password,
+                      obscure: true,
+                      textInputAction: TextInputAction.done,
+                      autofillHints: const [AutofillHints.password],
+                      validator: (v) => Validators.required(v, 'Password'),
+                      onChanged: (_) =>
+                          ref.read(signInViewModelProvider.notifier).clearError(),
+                      onSubmitted: (_) => _signInWithEmail(),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: busy ? null : () => context.push(Routes.forgotPassword),
+                        child: const Text('Forgot password?'),
+                      ),
+                    ),
+                    const SizedBox(height: Gap.sm),
+                    PrimaryButton(
+                      label: 'Sign In',
+                      loading: state.busy == SignInBusy.email,
+                      onPressed: busy ? null : _signInWithEmail,
+                    ),
+                    const SizedBox(height: Gap.xl),
+                    Row(
+                      children: [
+                        const Expanded(child: Divider()),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: Gap.md),
+                          child: Text('or', style: t.bodySmall),
+                        ),
+                        const Expanded(child: Divider()),
+                      ],
+                    ),
+                    const SizedBox(height: Gap.xl),
+                    OutlinedButton(
+                      onPressed: busy ? null : _signInWithGoogle,
+                      child: state.busy == SignInBusy.google
+                          ? const SizedBox.square(
+                              dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _GoogleGlyph(),
+                                SizedBox(width: Gap.md),
+                                Text('Sign in with Google'),
+                              ],
+                            ),
+                    ),
+                    const SizedBox(height: Gap.md),
+                    Text(
+                      'Google sign-in is available for @graduate.utm.my accounts.',
+                      style: t.bodySmall,
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

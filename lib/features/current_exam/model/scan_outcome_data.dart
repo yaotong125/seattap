@@ -7,18 +7,18 @@ enum ScanActionMode {
   verifySeat;
 
   String badgeLabel(String? targetSeatCode) => switch (this) {
-        ScanActionMode.takeAttendance => 'Mode: Take Attendance',
-        ScanActionMode.checkOut => 'Mode: Check Out',
+        ScanActionMode.takeAttendance => 'Take Attendance',
+        ScanActionMode.checkOut => 'Check Out',
         ScanActionMode.verifySeat =>
           'Verifying · Seat ${(targetSeatCode == null || targetSeatCode.isEmpty) ? '—' : targetSeatCode}',
       };
 }
 
 enum OutcomeReturnTarget {
-  /// Row 4 outcomes return to the Current Exam seat map screen.
+  /// Returns to the Current Exam seat map screen.
   currentExam,
 
-  /// Row 5 outcomes & Ticket Info return to the active Scan NFC screen.
+  /// Returns to the active Scan NFC screen.
   scanNfc,
 }
 
@@ -30,7 +30,7 @@ enum OutcomeIconKind {
   userOff,
 }
 
-/// Immutable ViewModel presentation payload for Row 4 & Row 5 `StatusView` outcome pages.
+/// Payload for status outcome screens.
 class ScanOutcomeArgs {
   const ScanOutcomeArgs({
     required this.examId,
@@ -67,6 +67,7 @@ class TicketInfoArgs {
     required this.venueDisplay,
     required this.startTime,
     required this.endTime,
+    this.venue,
   });
 
   final String examId;
@@ -78,6 +79,7 @@ class TicketInfoArgs {
   final String venueDisplay;
   final DateTime startTime;
   final DateTime endTime;
+  final Venue? venue;
 
   factory TicketInfoArgs.fromCheckIn({
     required ExamAttendance attendance,
@@ -85,7 +87,7 @@ class TicketInfoArgs {
   }) {
     return TicketInfoArgs(
       examId: session.examId,
-      courseCode: session.code,
+      courseCode: session.courseCodesDisplay,
       studentName: attendance.studentName,
       matricId: attendance.matricId,
       section: attendance.section,
@@ -93,6 +95,7 @@ class TicketInfoArgs {
       venueDisplay: session.venue.displayName,
       startTime: session.startTime,
       endTime: session.endTime,
+      venue: session.venue,
     );
   }
 }

@@ -12,7 +12,7 @@ import 'ticket_info_page.dart';
 import 'widgets/current_exam_modals.dart';
 import 'widgets/radar_loader.dart';
 
-/// Row 3: Mode-aware `Scan NFC` screen (`Take Attendance`, `Check Out`, `Verify Seat`).
+/// Mode-aware NFC scanning screen for Take Attendance, Check Out, and Verify Seat.
 class ScanNfcPage extends ConsumerStatefulWidget {
   const ScanNfcPage({
     super.key,
@@ -35,13 +35,41 @@ class _ScanNfcPageState extends ConsumerState<ScanNfcPage> {
     mode: widget.mode,
     targetSeatCode: widget.targetSeatCode,
   );
+  bool _initialArmScheduled = false;
+  Animation<double>? _routeAnimation;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _armScanner();
-    });
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialArmScheduled) return;
+    _initialArmScheduled = true;
+
+    final routeAnim = ModalRoute.of(context)?.animation;
+    if (routeAnim != null && routeAnim.status == AnimationStatus.forward) {
+      _routeAnimation = routeAnim;
+      routeAnim.addStatusListener(_onRouteTransitionStatus);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _armScanner();
+      });
+    }
+  }
+
+  void _onRouteTransitionStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed || status == AnimationStatus.dismissed) {
+      _routeAnimation?.removeStatusListener(_onRouteTransitionStatus);
+      _routeAnimation = null;
+      if (mounted && status == AnimationStatus.completed) {
+        _armScanner();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteTransitionStatus);
+    _routeAnimation = null;
+    super.dispose();
   }
 
   Future<void> _armScanner() async {
@@ -64,12 +92,12 @@ class _ScanNfcPageState extends ConsumerState<ScanNfcPage> {
 
       case NavigateToScanOutcome(:final outcome):
         if (outcome.returnTarget == OutcomeReturnTarget.currentExam) {
-          // Connector 2: Seat verification outcomes close directly back to Current Exam.
+          // Seat verification outcomes close directly back to Current Exam.
           await navigator.pushReplacement<void, void>(
             MaterialPageRoute(builder: (_) => ScanOutcomePage(args: outcome)),
           );
         } else {
-          // Connector 3: Batch attendance & check-out outcomes return to Scan NFC.
+          // Batch attendance and check-out outcomes return to Scan NFC.
           await navigator.push<void>(
             MaterialPageRoute(builder: (_) => ScanOutcomePage(args: outcome)),
           );
@@ -124,8 +152,8 @@ class _ScanNfcPageState extends ConsumerState<ScanNfcPage> {
                   icon: Icons.nfc_rounded,
                   tone: _BannerTone.neutral,
                   text: state.availability == NfcScanAvailability.disabled
-                      ? 'NFC is turned off on this device. Enable NFC in system settings or enter the Matric ID manually.'
-                      : 'NFC hardware is unavailable on this device. Use "Enter Manually" below.',
+                      ? 'NFC is off. Enable NFC or enter manually.'
+                      : 'NFC unavailable. Enter Matric ID manually.',
                 ),
               ],
               if (state.tagError != null) ...[
@@ -148,13 +176,13 @@ class _ScanNfcPageState extends ConsumerState<ScanNfcPage> {
                         Text(
                           state.isProcessing ? 'Verifying…' : 'Scanning…',
                           textAlign: TextAlign.center,
-                          style: t.titleLarge?.copyWith(color: AppColors.black),
+                          style: t.titleLarge?.copyWith(color: AppColors.ink),
                         ),
                         const SizedBox(height: Gap.sm),
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 280),
                           child: Text(
-                            'Hold the student\'s matric card near the back of your device.',
+                            'Hold matric card near back of device',
                             textAlign: TextAlign.center,
                             style: t.bodyMedium?.copyWith(color: AppColors.gray, height: 1.5),
                           ),

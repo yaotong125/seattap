@@ -3,10 +3,12 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/router/routes.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
 import '../../../core/widgets/radial_charts.dart';
+import '../../../core/widgets/skeleton_screens.dart';
 import '../../auth/model/app_user.dart';
 import '../../auth/model/user_repository.dart';
 import '../../current_exam/view/current_exam_page.dart';
@@ -14,7 +16,13 @@ import '../model/exam.dart';
 import '../viewmodel/exam_details_viewmodel.dart';
 import 'widgets/exam_widgets.dart';
 
-/// General read-only exam details screen accessed from the Exams list.
+enum _ExamDetailsMenuAction {
+  manageCurrentExam,
+  allocateSeatsManually,
+}
+
+/// Exam details screen. Invigilators get an overflow menu for
+/// Manage Current Exam (ongoing) and Allocate Seats Manually (upcoming/ongoing).
 class ExamDetailsPage extends ConsumerWidget {
   const ExamDetailsPage({super.key, required this.examId});
   final String examId;
@@ -25,13 +33,76 @@ class ExamDetailsPage extends ConsumerWidget {
     final currentUser = ref.watch(currentUserProvider);
     final t = Theme.of(context).textTheme;
 
+    final details = detailsAsync.value;
+    final isInvigilator = currentUser?.role != UserRole.examOfficer;
+    final canManageCurrent =
+        isInvigilator && details != null && details.status == ExamStatus.ongoing;
+    final canAllocateSeats = isInvigilator &&
+        details != null &&
+        (details.status == ExamStatus.ongoing || details.status == ExamStatus.upcoming);
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Exam details')),
+      appBar: AppBar(
+        title: const Text('Exam Details'),
+        actions: [
+          if (canManageCurrent || canAllocateSeats)
+            PopupMenuButton<_ExamDetailsMenuAction>(
+              key: const ValueKey('exam-details-ellipsis-menu'),
+              tooltip: 'Exam actions',
+              icon: const Icon(Icons.more_vert_rounded),
+              onSelected: (action) {
+                switch (action) {
+                  case _ExamDetailsMenuAction.manageCurrentExam:
+                    context.push(Routes.currentExam(details.exam.id));
+                  case _ExamDetailsMenuAction.allocateSeatsManually:
+                    context.push(Routes.allocateSeats(details.exam.id));
+                }
+              },
+              itemBuilder: (_) => [
+                if (canManageCurrent)
+                  const PopupMenuItem(
+                    value: _ExamDetailsMenuAction.manageCurrentExam,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.event_seat_outlined, size: 19, color: AppColors.ink),
+                        SizedBox(width: Gap.sm),
+                        Flexible(
+                          child: Text(
+                            'Manage Current Exam',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (canAllocateSeats)
+                  const PopupMenuItem(
+                    value: _ExamDetailsMenuAction.allocateSeatsManually,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.grid_view_rounded, size: 19, color: AppColors.ink),
+                        SizedBox(width: Gap.sm),
+                        Flexible(
+                          child: Text(
+                            'Allocate Seats Manually',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
       body: detailsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const ExamDetailsSkeleton(),
         error: (_, _) => Center(
           child: ExamsErrorState(
-              onRetry: () => ref.invalidate(examDetailsViewModelProvider(examId))),
+            onRetry: () => ref.invalidate(examDetailsViewModelProvider(examId)),
+          ),
         ),
         data: (details) {
           if (details == null) {
@@ -40,19 +111,19 @@ class ExamDetailsPage extends ConsumerWidget {
             );
           }
           final exam = details.exam;
-          final canManageSession = details.status == ExamStatus.ongoing &&
-              currentUser?.role != UserRole.examOfficer;
 
           return ListView(
             padding: const EdgeInsets.all(Gap.xl),
             children: [
               switch (details.status) {
-                ExamStatus.ongoing => const StatusBadge(label: 'Current', tone: BadgeTone.success),
-                ExamStatus.upcoming => const StatusBadge(label: 'Upcoming', tone: BadgeTone.info),
+                ExamStatus.ongoing =>
+                  const StatusBadge(label: 'Current', tone: BadgeTone.success),
+                ExamStatus.upcoming =>
+                  const StatusBadge(label: 'Upcoming', tone: BadgeTone.info),
                 ExamStatus.completed => const StatusBadge(label: 'Completed'),
               },
               const SizedBox(height: Gap.lg),
-              if (exam.courseCode.isNotEmpty) Text(exam.courseCode, style: t.bodySmall),
+              if (exam.courseCodesDisplay.isNotEmpty) Text(exam.courseCodesDisplay, style: t.bodySmall),
               const SizedBox(height: Gap.xs),
               Text(exam.courseName, style: t.headlineSmall),
               const SizedBox(height: Gap.xl),
@@ -79,14 +150,6 @@ class ExamDetailsPage extends ConsumerWidget {
                 checkedIn: exam.checkedIn,
                 totalSeats: exam.totalSeats,
               ),
-              if (canManageSession) ...[
-                const SizedBox(height: Gap.xxl),
-                FilledButton.icon(
-                  onPressed: () => context.push(Routes.currentExam(exam.id)),
-                  icon: const Icon(Icons.event_seat_outlined, size: 18),
-                  label: const Text('Manage Current Exam'),
-                ),
-              ],
             ],
           );
         },
@@ -95,8 +158,7 @@ class ExamDetailsPage extends ConsumerWidget {
   }
 }
 
-/// Live session management screen accessed from the "Current exam" card on
-/// Invigilator Home; delegates directly to the Sprint 2 [CurrentExamPage].
+/// Live session management route for ongoing exams.
 class OngoingExamDetailsPage extends StatelessWidget {
   const OngoingExamDetailsPage({super.key, required this.examId});
   final String examId;

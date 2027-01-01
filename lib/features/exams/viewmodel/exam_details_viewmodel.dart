@@ -22,18 +22,13 @@ final examDetailsViewModelProvider =
     Provider.autoDispose.family<AsyncValue<ExamDetailsData?>, String>((ref, examId) {
   final now = ref.watch(nowProvider);
   final examAsync = ref.watch(examProvider(examId));
-  final allExams = ref.watch(allExamsProvider).value;
 
   return examAsync.whenData((exam) {
     if (exam == null) return null;
-    final dayExams = allExams?.where((e) => e.isOnDay(exam.startAt)).toList();
-    final invigilatorCount = (dayExams != null && dayExams.isNotEmpty)
-        ? Exam.uniqueInvigilatorCount(dayExams)
-        : exam.invigilatorIds.length;
     return ExamDetailsData(
       exam: exam,
       status: exam.statusAt(now),
-      invigilatorCount: invigilatorCount,
+      invigilatorCount: exam.invigilatorIds.length,
       now: now,
     );
   });

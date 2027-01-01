@@ -57,37 +57,49 @@ class StatusView extends StatelessWidget {
               ),
             ),
       body: SafeArea(
-        child: SizedBox(
-          width: double.infinity,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.xl, Gap.xl, Gap.xl),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-              const Spacer(),
-              Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-                child: Icon(icon, color: fg, size: 32),
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: IntrinsicHeight(
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.xl, Gap.xl, Gap.xl),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        const Spacer(),
+                        Container(
+                          width: 72,
+                          height: 72,
+                          decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+                          child: Icon(icon, color: fg, size: 32),
+                        ),
+                        const SizedBox(height: Gap.xl),
+                        Text(title, style: t.headlineSmall, textAlign: TextAlign.center),
+                        const SizedBox(height: Gap.md),
+                        Text(
+                          message,
+                          style: t.bodyMedium?.copyWith(color: AppColors.gray),
+                          textAlign: TextAlign.center,
+                        ),
+                        if (details != null) ...[const SizedBox(height: Gap.xl), details!],
+                        const Spacer(flex: 2),
+                        const SizedBox(height: Gap.lg),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(onPressed: onPrimary, child: Text(primaryLabel)),
+                        ),
+                        if (secondaryLabel != null) ...[
+                          const SizedBox(height: Gap.sm),
+                          TextButton(onPressed: onSecondary, child: Text(secondaryLabel!)),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
               ),
-              const SizedBox(height: Gap.xl),
-              Text(title, style: t.headlineSmall, textAlign: TextAlign.center),
-              const SizedBox(height: Gap.md),
-              Text(message,
-                  style: t.bodyMedium?.copyWith(color: AppColors.gray),
-                  textAlign: TextAlign.center),
-              if (details != null) ...[const SizedBox(height: Gap.xl), details!],
-              const Spacer(flex: 2),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(onPressed: onPrimary, child: Text(primaryLabel)),
-              ),
-                if (secondaryLabel != null) ...[
-                  const SizedBox(height: Gap.sm),
-                  TextButton(onPressed: onSecondary, child: Text(secondaryLabel!)),
-                ],
-              ],
             ),
           ),
         ),

@@ -7,6 +7,31 @@ import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import 'common_widgets.dart';
 
+/// Traffic-light semantic color mapping for progress charts & indicators
+/// strictly using Coral Stay palette tokens:
+/// - Red (`AppColors.error` `#C13515`): < 50%
+/// - Yellow/Amber (`AppColors.warning` `#E07912`): 50% – 79%
+/// - Green (`AppColors.success` `#008A05`): >= 80%
+abstract final class TrafficLightProgress {
+  static Color colorForRatio(double ratio) {
+    final r = ratio.clamp(0.0, 1.0);
+    if (r < 0.50) return AppColors.error;
+    if (r < 0.80) return AppColors.warning;
+    return AppColors.success;
+  }
+
+  static BadgeTone badgeToneForRatio(
+    double ratio, {
+    bool neutralWhenZero = false,
+  }) {
+    final r = ratio.clamp(0.0, 1.0);
+    if (neutralWhenZero && r <= 0) return BadgeTone.neutral;
+    if (r < 0.50) return BadgeTone.error;
+    if (r < 0.80) return BadgeTone.warning;
+    return BadgeTone.success;
+  }
+}
+
 /// Drives an incremental entrance animation (`0 -> target`) after an optional
 /// [initialDelay] (so route transitions can settle first) and smoothly
 /// interpolates live updates without resetting back to zero.
@@ -73,9 +98,26 @@ class _IncrementalRadialTweenState extends State<IncrementalRadialTween>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context) && _controller.value < 1.0) {
+      _controller.value = 1.0;
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant IncrementalRadialTween oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value != widget.value || oldWidget.total != widget.total) {
+      final disableAnim = MediaQuery.disableAnimationsOf(context);
+      if (disableAnim) {
+        _fromRatio = widget.targetRatio;
+        _toRatio = widget.targetRatio;
+        _fromValue = widget.value;
+        _toValue = widget.value;
+        _controller.value = 1.0;
+        return;
+      }
       final t = _activeCurve.transform(_controller.value);
       _fromRatio = lerpDouble(_fromRatio, _toRatio, t) ?? _toRatio;
       _fromValue = (_fromValue + (_toValue - _fromValue) * t).round();
@@ -109,13 +151,7 @@ class _IncrementalRadialTweenState extends State<IncrementalRadialTween>
   }
 }
 
-/// Minimal Brex-styled translation of `temp/components/radical_chart-shape.txt`
-/// (`ChartRadialShape`) used for **Overall Attendance** on the Attendance and
-/// Exam Details screens.
-///
-/// Renders a subtle circular `PolarGrid` ring (`polarRadius: [86, 74]`) behind a
-/// thicker protruding `RadialBar` arc (`innerRadius: 65, outerRadius: 95`), with
-/// the bold attendee count and subtitle centered inside, loading incrementally.
+/// Radial progress arc for overall attendance on Attendance and Exam Details.
 class RadialChartShape extends StatelessWidget {
   const RadialChartShape({
     super.key,
@@ -123,7 +159,7 @@ class RadialChartShape extends StatelessWidget {
     required this.total,
     required this.label,
     this.size = 210,
-    this.barColor = AppColors.ink,
+    this.barColor,
     this.trackColor = AppColors.surfaceMuted,
     this.initialDelay = const Duration(milliseconds: 220),
     this.duration = const Duration(milliseconds: 850),
@@ -133,7 +169,7 @@ class RadialChartShape extends StatelessWidget {
   final int total;
   final String label;
   final double size;
-  final Color barColor;
+  final Color? barColor;
   final Color trackColor;
   final Duration initialDelay;
   final Duration duration;
@@ -141,6 +177,8 @@ class RadialChartShape extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
+    final targetRatio = total <= 0 ? 0.0 : (value / total).clamp(0.0, 1.0);
+    final resolvedBarColor = barColor ?? TrafficLightProgress.colorForRatio(targetRatio);
     return Semantics(
       label: '$label: $value of $total',
       child: SizedBox(
@@ -155,7 +193,7 @@ class RadialChartShape extends StatelessWidget {
             return CustomPaint(
               painter: _RadialShapePainter(
                 ratio: animatedRatio,
-                barColor: barColor,
+                barColor: resolvedBarColor,
                 trackColor: trackColor,
               ),
               child: Center(
@@ -167,7 +205,7 @@ class RadialChartShape extends StatelessWidget {
                       style: t.headlineMedium?.copyWith(
                         fontSize: 36,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.black,
+                        color: AppColors.ink,
                         height: 1.05,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
@@ -244,11 +282,7 @@ class _RadialShapePainter extends CustomPainter {
       oldDelegate.trackColor != trackColor;
 }
 
-/// Minimal Brex-styled translation of `temp/components/radical_chart-text.txt`
-/// (`ChartRadialText`) used for **Section Attendance** on the Attendance screen.
-///
-/// Renders a sleek uniform ring (`innerRadius: 80, outerRadius: 90`) with rounded
-/// stroke caps (`cornerRadius: 10`) and centered count + caption text, loading incrementally.
+/// Compact radial ring for per-section attendance cards.
 class RadialChartText extends StatelessWidget {
   const RadialChartText({
     super.key,
@@ -256,7 +290,7 @@ class RadialChartText extends StatelessWidget {
     required this.total,
     required this.label,
     this.size = 132,
-    this.barColor = AppColors.blue,
+    this.barColor,
     this.trackColor = AppColors.surfaceMuted,
     this.initialDelay = const Duration(milliseconds: 280),
     this.duration = const Duration(milliseconds: 780),
@@ -266,7 +300,7 @@ class RadialChartText extends StatelessWidget {
   final int total;
   final String label;
   final double size;
-  final Color barColor;
+  final Color? barColor;
   final Color trackColor;
   final Duration initialDelay;
   final Duration duration;
@@ -275,6 +309,8 @@ class RadialChartText extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final valueFontSize = (size * 0.21).clamp(20.0, 32.0);
+    final targetRatio = total <= 0 ? 0.0 : (value / total).clamp(0.0, 1.0);
+    final resolvedBarColor = barColor ?? TrafficLightProgress.colorForRatio(targetRatio);
     return Semantics(
       label: '$label: $value of $total',
       child: SizedBox(
@@ -289,7 +325,7 @@ class RadialChartText extends StatelessWidget {
             return CustomPaint(
               painter: _RadialTextPainter(
                 ratio: animatedRatio,
-                barColor: barColor,
+                barColor: resolvedBarColor,
                 trackColor: trackColor,
               ),
               child: Center(
@@ -376,8 +412,7 @@ class _RadialTextPainter extends CustomPainter {
       oldDelegate.trackColor != trackColor;
 }
 
-/// Brex-styled card wrapping [RadialChartShape] (`ChartRadialShape`) for displaying
-/// exam attendance incrementally on `ExamDetailsPage`.
+/// Card wrapping [RadialChartShape] for the Exam Details screen.
 class ExamAttendanceRadialCard extends StatelessWidget {
   const ExamAttendanceRadialCard({
     super.key,
@@ -399,12 +434,14 @@ class ExamAttendanceRadialCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final safeTotal = math.max(totalSeats, checkedIn);
     final remaining = (safeTotal - checkedIn).clamp(0, safeTotal);
+    final ratio = safeTotal <= 0 ? 0.0 : (checkedIn / safeTotal).clamp(0.0, 1.0);
 
     return DecoratedBox(
       decoration: BoxDecoration(
         color: AppColors.white,
         borderRadius: BorderRadius.circular(Radii.card),
-        border: Border.all(color: AppColors.divider),
+        border: Border.all(color: AppColors.border),
+        boxShadow: Shadows.level1,
       ),
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -421,7 +458,10 @@ class ExamAttendanceRadialCard extends StatelessWidget {
                   duration: duration,
                   builder: (_, _, _, animatedPercentage) => StatusBadge(
                     label: '$animatedPercentage% Checked In',
-                    tone: checkedIn > 0 ? BadgeTone.success : BadgeTone.neutral,
+                    tone: TrafficLightProgress.badgeToneForRatio(
+                      ratio,
+                      neutralWhenZero: true,
+                    ),
                   ),
                 ),
               ],
@@ -432,7 +472,7 @@ class ExamAttendanceRadialCard extends StatelessWidget {
               total: safeTotal,
               label: 'Attendees',
               size: 188,
-              barColor: AppColors.ink,
+              barColor: TrafficLightProgress.colorForRatio(ratio),
               initialDelay: initialDelay,
               duration: duration,
             ),
@@ -440,7 +480,7 @@ class ExamAttendanceRadialCard extends StatelessWidget {
             const Divider(),
             const SizedBox(height: Gap.md),
             Text(
-              subtitle ?? '$checkedIn of $safeTotal seats checked in · $remaining remaining',
+              subtitle ?? '$checkedIn / $safeTotal seats · $remaining left',
               textAlign: TextAlign.center,
               style: t.bodySmall?.copyWith(color: AppColors.gray),
             ),

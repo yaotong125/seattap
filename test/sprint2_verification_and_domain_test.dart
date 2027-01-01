@@ -267,11 +267,11 @@ void main() {
   });
 
   group('SoundCue playback volumes', () {
-    test('scan_error and scan_info play at increased maximum volume 1.0', () {
-      expect(SoundCue.error.defaultVolume, 1.0);
-      expect(SoundCue.info.defaultVolume, 1.0);
-      expect(SoundCue.error.defaultVolume, greaterThan(SoundCue.success.defaultVolume));
-      expect(SoundCue.info.defaultVolume, greaterThan(SoundCue.success.defaultVolume));
+    test('all SoundCue tones share a unified consistent playback volume', () {
+      for (final cue in SoundCue.values) {
+        expect(cue.defaultVolume, SoundCue.unifiedVolume);
+      }
+      expect(SoundCue.unifiedVolume, 0.85);
     });
   });
 }

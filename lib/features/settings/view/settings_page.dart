@@ -40,7 +40,7 @@ class SettingsPage extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('No password set', style: t.titleLarge?.copyWith(color: AppColors.black)),
+              Text('No password set', style: t.titleLarge?.copyWith(color: AppColors.ink)),
               const SizedBox(height: Gap.sm),
               Text(
                 'This account currently signs in with Google only. To set a password, sign out '
@@ -49,7 +49,7 @@ class SettingsPage extends ConsumerWidget {
               ),
               const SizedBox(height: Gap.xl),
               FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('OK'),
               ),
@@ -67,35 +67,53 @@ class SettingsPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        children: [
-          const _GroupLabel('Preferences'),
-          SwitchListTile(
-            secondary: const Icon(Icons.volume_up_outlined),
-            title: const Text('Sound effects'),
-            subtitle: const Text('Play audio cues when scanning NFC matric cards'),
-            activeThumbColor: AppColors.action,
-            value: state.soundEffectsEnabled,
-            onChanged: vm.setSoundEffectsEnabled,
+      body: SafeArea(
+        child: ReadableContent(
+          child: ListView(
+            children: [
+              const _GroupLabel('Preferences'),
+              SwitchListTile(
+                secondary: const Icon(Icons.volume_up_outlined),
+                title: const Text('Sound effects'),
+                subtitle: const Text(
+                  'Audio cues for scans, alerts, and chat',
+                ),
+                activeThumbColor: AppColors.action,
+                value: state.soundEffectsEnabled,
+                onChanged: vm.setSoundEffectsEnabled,
+              ),
+              if (state.isInvigilator)
+                SwitchListTile(
+                  key: const ValueKey('settings-random-seat-switch'),
+                  secondary: const Icon(Icons.shuffle_rounded),
+                  title: const Text('Random seat assignment'),
+                  subtitle: const Text(
+                    'Randomize seats; off uses manual plan',
+                  ),
+                  activeThumbColor: AppColors.action,
+                  value: state.randomSeatAssignmentEnabled,
+                  onChanged: vm.setRandomSeatAssignmentEnabled,
+                ),
+              const Divider(indent: Gap.xl, endIndent: Gap.xl),
+              const _GroupLabel('Security'),
+              ListTile(
+                leading: const Icon(Icons.lock_outline),
+                title: const Text('Change password'),
+                trailing: const Icon(Icons.chevron_right, color: AppColors.grayTertiary),
+                onTap: () => state.hasPassword
+                    ? context.push(Routes.changePassword)
+                    : _showNoPasswordInfo(context),
+              ),
+              const Divider(indent: Gap.xl, endIndent: Gap.xl),
+              const _GroupLabel('Account'),
+              ListTile(
+                leading: const Icon(Icons.logout, color: AppColors.error),
+                title: const Text('Sign out', style: TextStyle(color: AppColors.error)),
+                onTap: () => _confirmSignOut(context, ref),
+              ),
+            ],
           ),
-          const Divider(indent: Gap.xl, endIndent: Gap.xl),
-          const _GroupLabel('Security'),
-          ListTile(
-            leading: const Icon(Icons.lock_outline),
-            title: const Text('Change password'),
-            trailing: const Icon(Icons.chevron_right, color: AppColors.grayTertiary),
-            onTap: () => state.hasPassword
-                ? context.push(Routes.changePassword)
-                : _showNoPasswordInfo(context),
-          ),
-          const Divider(indent: Gap.xl, endIndent: Gap.xl),
-          const _GroupLabel('Account'),
-          ListTile(
-            leading: const Icon(Icons.logout, color: AppColors.error),
-            title: const Text('Sign out', style: TextStyle(color: AppColors.error)),
-            onTap: () => _confirmSignOut(context, ref),
-          ),
-        ],
+        ),
       ),
     );
   }

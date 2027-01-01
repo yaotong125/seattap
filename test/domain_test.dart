@@ -95,5 +95,27 @@ void main() {
       expect(exam.isOnDay(Timestamp.fromDate(start).toDate()), isTrue);
       expect(Exam.uniqueInvigilatorCount([exam, exam2]), 3);
     });
+
+    test('Fmt.firstName and Fmt.initials skip academic and Malay honorifics', () {
+      expect(Fmt.firstName('Dr. Jumail bin Taliba'), 'Jumail');
+      expect(Fmt.initials('Dr. Jumail bin Taliba'), 'JT');
+
+      expect(Fmt.firstName('Assoc. Prof. Ts. Dr. Rohayanti binti Hassan'), 'Rohayanti');
+      expect(Fmt.initials('Assoc. Prof. Ts. Dr. Rohayanti binti Hassan'), 'RH');
+
+      expect(Fmt.firstName('Dr. Shamini a/p Raja Kumaran'), 'Shamini');
+      expect(Fmt.initials('Dr. Shamini a/p Raja Kumaran'), 'SK');
+
+      expect(Fmt.firstName('Ahmad Faiz'), 'Ahmad');
+      expect(Fmt.initials('Ahmad Faiz'), 'AF');
+
+      final drUser = AppUser.fromMap(
+        'u3',
+        {'displayName': 'Ts. Dr. Chan Weng Howe', 'role': 'invigilator'},
+        authEmail: 'chanwenghowe@graduate.utm.my',
+        hasPassword: true,
+      );
+      expect(drUser!.firstName, 'Chan');
+    });
   });
 }

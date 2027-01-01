@@ -10,23 +10,21 @@ import 'package:flyer_chat_text_message/flyer_chat_text_message.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/services/active_view_tracker.dart';
 import '../../../core/services/chat_download_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../core/widgets/skeleton_screens.dart';
 import '../../auth/model/user_repository.dart';
 import '../model/flyer_chat_mapper.dart';
 import '../model/sprint2_models.dart';
 import '../viewmodel/chat_room_viewmodel.dart';
-import '../viewmodel/current_exam_viewmodel.dart';
 import 'widgets/chat_media_viewer.dart';
 
-/// Invigilator `Chat Room` screen modeled after WhatsApp's clean group messaging UX:
-/// - Member avatars & sender names shown once at the start of each grouped message run
-/// - Grouped bubble corner radii, tight intra-group spacing, and calendar day dividers
-/// - Full-screen zoomable image viewer with device download
-/// - Downloadable document/file attachments with inline download progress & open action
+/// Exam hall group chat with grouped sender avatars, day dividers,
+/// zoomable image viewer, and downloadable file attachments.
 class ChatRoomPage extends ConsumerStatefulWidget {
   const ChatRoomPage({super.key, required this.examId});
 
@@ -37,13 +35,14 @@ class ChatRoomPage extends ConsumerStatefulWidget {
 }
 
 class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
-  final InMemoryChatController _chatController = InMemoryChatController();
+  InMemoryChatController? _chatController;
   final Map<String, String> _senderNamesById = {};
   final Map<String, String?> _senderPhotosById = {};
   final Set<String> _downloadingIds = {};
   final Set<String> _downloadedIds = {};
   final ImagePicker _imagePicker = ImagePicker();
   String _lastSyncSignature = '';
+  List<ChatMessage> _latestMerged = const [];
 
   static final DateFormat _chatTimeFormat = DateFormat('h:mm a');
   static final DateFormat _daySeparatorFormat = DateFormat('d MMM yyyy');
@@ -63,16 +62,25 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final current = ref.read(examMessagesStreamProvider(widget.examId)).value;
-      if (current != null) {
-        _syncControllerMessages(current);
-      }
+      _markChatRead(_latestMerged);
     });
+  }
+
+  Future<void> _markChatRead(List<ChatMessage> messages) async {
+    final user = ref.read(currentUserProvider);
+    final tracker = ref.read(chatReadTrackerProvider);
+    if (user == null || tracker == null) return;
+    var readAt = DateTime.now();
+    if (messages.isNotEmpty && messages.last.sentAt.isAfter(readAt)) {
+      readAt = messages.last.sentAt;
+    }
+    await tracker.markRead(userId: user.uid, examId: widget.examId, readAt: readAt);
+    if (mounted) ref.read(chatReadVersionProvider.notifier).bump();
   }
 
   @override
   void dispose() {
-    _chatController.dispose();
+    _chatController?.dispose();
     super.dispose();
   }
 
@@ -98,11 +106,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     return buf.toString();
   }
 
-  void _syncControllerMessages(List<ChatMessage> domainMessages) {
-    final sig = _computeSignature(domainMessages);
-    if (sig == _lastSyncSignature) return;
-    _lastSyncSignature = sig;
-
+  List<Message> _convertMessages(List<ChatMessage> domainMessages) {
     final converted = <Message>[];
     final seenIds = <String>{};
     for (final m in domainMessages) {
@@ -113,7 +117,42 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       }
       converted.add(FlyerChatMapper.toFlyerMessage(m.toRichMessage()));
     }
-    _chatController.setMessages(converted, animated: false);
+    return converted;
+  }
+
+  InMemoryChatController _ensureControllerSeeded(List<ChatMessage> domainMessages) {
+    _latestMerged = domainMessages;
+    final sig = _computeSignature(domainMessages);
+    if (_chatController == null) {
+      _lastSyncSignature = sig;
+      _chatController = InMemoryChatController(messages: _convertMessages(domainMessages));
+      return _chatController!;
+    }
+    return _chatController!;
+  }
+
+  void _syncControllerMessages(List<ChatMessage> domainMessages) {
+    _latestMerged = domainMessages;
+    final sig = _computeSignature(domainMessages);
+    if (sig == _lastSyncSignature) return;
+    _lastSyncSignature = sig;
+
+    final converted = _convertMessages(domainMessages);
+    if (_chatController == null) {
+      _chatController = InMemoryChatController(messages: converted);
+    } else {
+      _chatController!.setMessages(converted, animated: false);
+    }
+  }
+
+  Future<void> _handleLoadOlder() async {
+    final vm = ref.read(chatRoomViewModelProvider(widget.examId).notifier);
+    await vm.loadOlderMessages(_latestMerged);
+    if (!mounted) return;
+    final latest = ref.read(examMessagesStreamProvider(widget.examId)).value;
+    if (latest != null) {
+      _syncControllerMessages(vm.mergeMessages(latest));
+    }
   }
 
   Future<User?> _resolveUser(UserID id) async {
@@ -140,7 +179,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
         .sendMessage(clean);
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not send message. Please retry.')),
+        const SnackBar(content: Text('Couldn\'t send message. Please try again.')),
       );
     }
   }
@@ -176,7 +215,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
               const SizedBox(height: Gap.lg),
               Text(
                 'Share Attachment',
-                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(color: AppColors.black),
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(color: AppColors.ink),
               ),
               const SizedBox(height: Gap.sm),
               ListTile(
@@ -249,7 +288,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
           );
       if (!ok && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not upload image. Please retry.')),
+          const SnackBar(content: Text('Couldn\'t upload image. Please try again.')),
         );
       }
     } catch (_) {
@@ -258,8 +297,8 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
           SnackBar(
             content: Text(
               source == ImageSource.camera
-                  ? 'Could not open camera.'
-                  : 'Could not open image gallery.',
+                  ? 'Couldn\'t open camera.'
+                  : 'Couldn\'t open image gallery.',
             ),
           ),
         );
@@ -288,13 +327,13 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
           );
       if (!ok && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not upload file. Please retry.')),
+          const SnackBar(content: Text('Couldn\'t upload file. Please try again.')),
         );
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open file picker.')),
+          const SnackBar(content: Text('Couldn\'t open file picker.')),
         );
       }
     }
@@ -509,7 +548,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   }
 
   Widget? _dayDividerHeaderIfNeeded(Message message, int index) {
-    final messages = _chatController.messages;
+    final messages = _chatController?.messages ?? const <Message>[];
     final currentTime = message.resolvedTime?.toLocal();
     if (currentTime == null) return null;
 
@@ -592,38 +631,38 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       examMessagesStreamProvider(widget.examId),
       (_, next) {
         if (next.hasValue) {
-          _syncControllerMessages(next.value!);
+          final merged = ref
+              .read(chatRoomViewModelProvider(widget.examId).notifier)
+              .mergeMessages(next.value!);
+          _syncControllerMessages(merged);
+          _markChatRead(merged);
         }
       },
     );
 
-    final session = ref.watch(examSessionStreamProvider(widget.examId)).value;
     final messagesAsync = ref.watch(examMessagesStreamProvider(widget.examId));
     final sendState = ref.watch(chatRoomViewModelProvider(widget.examId));
+    final vm = ref.read(chatRoomViewModelProvider(widget.examId).notifier);
     final currentUid = ref.watch(currentUserProvider)?.uid ?? 'local-invigilator';
 
     if (messagesAsync.hasValue) {
-      final latestSig = _computeSignature(messagesAsync.value!);
-      if (latestSig != _lastSyncSignature) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && messagesAsync.hasValue) {
-            _syncControllerMessages(messagesAsync.value!);
-          }
-        });
+      final merged = vm.mergeMessages(messagesAsync.value!);
+      if (_chatController == null) {
+        // Seed synchronously BEFORE Chat mounts so frame 1 starts directly at the latest message.
+        _ensureControllerSeeded(merged);
+      } else {
+        final latestSig = _computeSignature(merged);
+        if (latestSig != _lastSyncSignature) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _syncControllerMessages(merged);
+          });
+        }
       }
     }
 
-    final hallTitle = (session == null || session.hallDisplay.isEmpty)
-        ? 'Exam Invigilators'
-        : '${session.hallDisplay} Invigilators';
-    final invCount = session?.invigilators.length ?? 1;
-    final subtitle = session == null
-        ? 'Invigilator channel'
-        : '$invCount assigned · ${session.code}';
-
     return Scaffold(
       appBar: AppBar(
-        title: TwoLineAppBarTitle(title: hallTitle, subtitle: subtitle),
+        title: const Text('Invigilator Chat'),
         actions: [
           if (sendState.isUploadingAttachment)
             const Padding(
@@ -638,30 +677,40 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       ),
       body: SafeArea(
         child: messagesAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (_, _) => const Center(
+          loading: () => const ChatRoomSkeleton(),
+          error: (_, _) => Center(
             child: EmptyState(
               icon: Icons.cloud_off_outlined,
               title: 'Couldn\'t load chat messages',
               message: 'Check your connection and try again.',
+              actionLabel: 'Retry',
+              onAction: () => ref.invalidate(examMessagesStreamProvider(widget.examId)),
             ),
           ),
-          data: (_) => Chat(
-            currentUserId: currentUid,
-            resolveUser: _resolveUser,
-            chatController: _chatController,
-            theme: _buildMinimalChatTheme(context),
-            backgroundColor: AppColors.white,
-            timeFormat: _chatTimeFormat,
-            onMessageSend: _handleSendText,
-            onAttachmentTap: _handleAttachmentTap,
-            onMessageTap: _handleMessageTap,
-            builders: Builders(
-              chatAnimatedListBuilder: (ctx, itemBuilder) => ChatAnimatedList(
-                itemBuilder: itemBuilder,
-                messagesGroupingMode: MessagesGroupingMode.timeDifference,
-                messageGroupingTimeoutInSeconds: 300,
-              ),
+          data: (latestMessages) {
+            final merged = vm.mergeMessages(latestMessages);
+            final controller = _ensureControllerSeeded(merged);
+            return Chat(
+              currentUserId: currentUid,
+              resolveUser: _resolveUser,
+              chatController: controller,
+              theme: _buildMinimalChatTheme(context),
+              backgroundColor: AppColors.white,
+              timeFormat: _chatTimeFormat,
+              onMessageSend: _handleSendText,
+              onAttachmentTap: _handleAttachmentTap,
+              onMessageTap: _handleMessageTap,
+              builders: Builders(
+                chatAnimatedListBuilder: (ctx, itemBuilder) => ChatAnimatedList(
+                  itemBuilder: itemBuilder,
+                  reversed: true,
+                  initialScrollToEndMode: InitialScrollToEndMode.none,
+                  shouldScrollToEndWhenAtBottom: false,
+                  messagesGroupingMode: MessagesGroupingMode.timeDifference,
+                  messageGroupingTimeoutInSeconds: 300,
+                  onEndReached: sendState.hasMoreOlder ? _handleLoadOlder : null,
+                  paginationThreshold: 0.2,
+                ),
               chatMessageBuilder: (
                 ctx,
                 message,
@@ -718,7 +767,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                 textInputAction: TextInputAction.send,
                 padding: const EdgeInsets.symmetric(horizontal: Gap.md, vertical: Gap.sm),
                 inputBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(Radii.button),
+                  borderRadius: BorderRadius.circular(Radii.pill),
                   borderSide: BorderSide.none,
                 ),
                 topWidget: const Divider(height: 1, color: AppColors.divider),
@@ -813,7 +862,8 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                 );
               },
             ),
-          ),
+          );
+          },
         ),
       ),
     );

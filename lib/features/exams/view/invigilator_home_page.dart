@@ -4,8 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/router/routes.dart';
 import '../../../core/theme/app_spacing.dart';
-import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/common_widgets.dart';
+import '../../../core/widgets/skeleton_screens.dart';
 import '../viewmodel/invigilator_home_viewmodel.dart';
 import 'widgets/exam_widgets.dart';
 
@@ -22,10 +22,10 @@ class InvigilatorHomePage extends ConsumerWidget {
     return ExamHomeScaffold<InvigilatorHomeData>(
       user: user,
       now: state.now,
-      subtitle: Fmt.relativeDay(state.now, state.now),
       dataAsync: state.exams,
       onRefresh: vm.refresh,
       onRetry: vm.retry,
+      loadingSliver: const SliverToBoxAdapter(child: InvigilatorHomeSkeleton()),
       sliversBuilder: (data) => [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, 0),
